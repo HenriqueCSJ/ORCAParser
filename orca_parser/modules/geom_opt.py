@@ -81,7 +81,8 @@ def _kabsch_rmsd(
     H = mob_cen.T @ (w[:, None] * ref_cen)
     U, _, Vt = np.linalg.svd(H)
     d = np.sign(np.linalg.det(Vt.T @ U.T))
-    R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T
+    # Coordinates are row vectors; the fitted rotation multiplies on the right.
+    R = U @ np.diag([1.0, 1.0, d]) @ Vt
 
     aligned = mob_cen @ R + ref_c
     diff = aligned - ref
@@ -330,7 +331,7 @@ class GeomOptModule(BaseModule):
             return None
 
         # Detect whether this is a geometry optimization at all
-        has_opt_cycle = any(_CYCLE_RE.search(ln) for ln in lines[:5000])
+        has_opt_cycle = any(_CYCLE_RE.search(ln) for ln in lines)
         if not has_opt_cycle:
             return None
 

@@ -9,6 +9,7 @@ from orca_parser.modules.transition_orbitals import parse_natural_transition_orb
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+EOM_SAMPLE = REPO_ROOT / "sample_outs" / "EOM" / "F3CNO.out"
 STEOM_SAMPLE = REPO_ROOT / "sample_outs" / "STEOM2" / "F3CNO.out"
 CCSDT_SAMPLE = REPO_ROOT / "sample_outs" / "CCSDT" / "F3CNO.out"
 
@@ -47,6 +48,21 @@ def test_ccsdt_sample_parses_f12_triples_convergence_and_shared_sections() -> No
     assert data.get("nbo")
     assert data.get("dipole")
     assert "raw_report_sections" not in cc
+
+
+def test_plain_eom_sample_parses_root_blocks_and_spectra() -> None:
+    data = ORCAParser(_require_sample(EOM_SAMPLE)).parse(sections=["eom"])
+    eom = data["eom_steom"]
+
+    assert data["job_snapshot"]["calculation_family"] == "eom_steom"
+    assert len(eom["eom_blocks"]) == 2
+    assert eom["summary"]["eom_block_count"] == 2
+    assert eom["summary"]["eom_root_count"] == 20
+    assert eom["summary"]["lowest_eom_root_eV"] == pytest.approx(2.006)
+    assert eom["eom_blocks"][0]["eom_type"] == "EE-EOM"
+    assert eom["eom_blocks"][0]["roots"][0]["dominant_amplitude"]["excitation"] == "23 -> 24"
+    assert eom["eom_blocks"][1]["settings"]["eigenvectors"] == "LHS"
+    assert eom["spectra"]["table_count"] == 3
 
 
 def test_steom_sample_parses_eom_steom_spectra_ntos_and_avoids_tddft_duplication() -> None:

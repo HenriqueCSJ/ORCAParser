@@ -709,18 +709,45 @@ def _comparison_charge_blocks(
     if not common_schemes:
         return blocks
 
-    atom_symbols = datasets[0].get("context", {}).get("atom_symbols", [])
     for scheme in common_schemes:
-        atom_count = len(_get_charges(datasets[0], scheme) or [])
+        charge_vectors = [
+            _get_charges(dataset, scheme) or []
+            for dataset in datasets
+        ]
+        atom_count = max((len(charges) for charges in charge_vectors), default=0)
+        column_labels: List[str] = []
+        symbol_mismatch = False
+        for index in range(atom_count):
+            symbols = {
+                str(dataset.get("context", {}).get("atom_symbols", [])[index])
+                for dataset, charges in zip(datasets, charge_vectors)
+                if index < len(charges)
+                and index < len(dataset.get("context", {}).get("atom_symbols", []))
+            }
+            if len(symbols) == 1:
+                column_labels.append(f"{next(iter(symbols))}{index + 1}")
+            else:
+                column_labels.append(f"Atom {index + 1}")
+                symbol_mismatch = symbol_mismatch or len(symbols) > 1
         header = ("",) + tuple(
-            f"{atom_symbols[index]}{index + 1}" if index < len(atom_symbols) else str(index + 1)
-            for index in range(atom_count)
+            column_labels
         )
         rows = [header]
-        for label, dataset in zip(labels, datasets):
-            charges = _get_charges(dataset, scheme) or []
-            rows.append((label,) + tuple(f"{charge:.4f}" for charge in charges))
-        blocks.append(f"## {scheme.capitalize()} Charges\n{helpers.make_table(rows)}")
+        for label, charges in zip(labels, charge_vectors):
+            values = [f"{charge:.4f}" for charge in charges]
+            values.extend("—" for _ in range(atom_count - len(values)))
+            rows.append((label,) + tuple(values))
+        lengths_differ = len({len(charges) for charges in charge_vectors}) > 1
+        alignment_note = ""
+        if lengths_differ or symbol_mismatch:
+            alignment_note = (
+                "\n*Atoms are aligned by 1-based output index; — marks an "
+                "unavailable atom/charge entry.*\n"
+            )
+        blocks.append(
+            f"## {scheme.capitalize()} Charges\n"
+            f"{alignment_note}{helpers.make_table(rows)}"
+        )
     return blocks
 
 

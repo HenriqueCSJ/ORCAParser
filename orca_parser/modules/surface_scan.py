@@ -48,6 +48,11 @@ _STORED_XYZ_RE = re.compile(
     r"Storing optimized geometry in\s+(\S+)\s+\.\.\.\s+done",
     re.I,
 )
+_XYZ_COMMENT_STEP_RE = re.compile(r"\bStep\s+(\d+)\b", re.I)
+_XYZ_COMMENT_ENERGY_RE = re.compile(r"\bE\s+(-?\d+(?:\.\d+)?)\b", re.I)
+
+_MAX_STRUCTURE_FRAMES = 120
+_MAX_STRUCTURE_ATOMS = 12000
 
 
 def _coord_kind_from_name(name: str) -> str:
@@ -342,6 +347,73 @@ def _count_xyz_frames(path: Path) -> Optional[int]:
     return count or None
 
 
+def _parse_xyz_frames(
+    path: Path,
+    *,
+    max_frames: int = _MAX_STRUCTURE_FRAMES,
+    max_total_atoms: int = _MAX_STRUCTURE_ATOMS,
+) -> tuple[List[Dict[str, Any]], bool]:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return [], False
+
+    frames: List[Dict[str, Any]] = []
+    total_atoms = 0
+    truncated = False
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if not stripped or stripped == ">":
+            i += 1
+            continue
+        try:
+            n_atoms = int(stripped)
+        except ValueError:
+            break
+        if i + n_atoms + 1 >= len(lines):
+            break
+        if len(frames) >= max_frames or total_atoms + n_atoms > max_total_atoms:
+            truncated = True
+            break
+
+        comment = lines[i + 1].strip()
+        atoms: List[Dict[str, Any]] = []
+        for atom_line in lines[i + 2:i + 2 + n_atoms]:
+            parts = atom_line.split()
+            if len(parts) < 4:
+                continue
+            try:
+                x, y, z = (float(parts[1]), float(parts[2]), float(parts[3]))
+            except ValueError:
+                continue
+            atoms.append({
+                "element": parts[0],
+                "x_ang": x,
+                "y_ang": y,
+                "z_ang": z,
+            })
+
+        frame: Dict[str, Any] = {
+            "frame": len(frames) + 1,
+            "atom_count": n_atoms,
+            "comment": comment,
+            "atoms": atoms,
+        }
+        step_match = _XYZ_COMMENT_STEP_RE.search(comment)
+        if step_match:
+            frame["step"] = int(step_match.group(1))
+        energy_match = _XYZ_COMMENT_ENERGY_RE.search(comment)
+        if energy_match:
+            frame["energy_Eh"] = float(energy_match.group(1))
+
+        frames.append(frame)
+        total_atoms += n_atoms
+        i += n_atoms + 2
+
+    return frames, truncated
+
+
 def _detect_sidecar_files(source_path: Path) -> Dict[str, Any]:
     base = source_path.with_suffix("")
     candidates = {
@@ -368,6 +440,24 @@ def _detect_sidecar_files(source_path: Path) -> Dict[str, Any]:
             sidecars["allxyz_frame_count"] = frame_count
 
     return sidecars
+
+
+def _associate_structure_frames(
+    steps: List[Dict[str, Any]],
+    frames: List[Dict[str, Any]],
+    reported_steps: List[int],
+) -> None:
+    """Associate a geometry only through unique printed scan-step labels."""
+    for row in steps:
+        step = row.get("step")
+        if reported_steps.count(step) != 1:
+            continue
+        candidates = [frame for frame in frames if frame.get("step") == step]
+        if len(candidates) == 1:
+            frame = candidates[0]
+            if frame.get("atom_count") == len(frame.get("atoms", [])):
+                row["structure_frame"] = frame["frame"]
+                row["structure_frame_source"] = "printed_scan_step"
 
 
 def _merge_step_data(
@@ -542,7 +632,7 @@ class SurfaceScanModule(BaseModule):
     name = "surface_scan"
 
     def parse(self, lines: List[str]) -> Optional[Dict[str, Any]]:
-        if not any(_SCAN_HEADER_RE.search(line) for line in lines[:5000]):
+        if not any(_SCAN_HEADER_RE.search(line) for line in lines):
             return None
 
         header_idx = self.find_line(lines, "Relaxed Surface Scan")
@@ -596,6 +686,14 @@ class SurfaceScanModule(BaseModule):
             optimized_xyz_files,
         )
 
+        structure_frames: List[Dict[str, Any]] = []
+        structure_frames_truncated = False
+        allxyz_value = sidecars.get("allxyz") or sidecars.get("xyzall")
+        if allxyz_value:
+            structure_frames, structure_frames_truncated = _parse_xyz_frames(Path(allxyz_value))
+            _associate_structure_frames(steps, structure_frames,
+                                        [row.get("step") for row in step_targets])
+
         if n_constrained_optimizations is None and steps:
             n_constrained_optimizations = len(steps)
         if not n_parameters and steps and steps[0].get("coordinate_values"):
@@ -616,6 +714,10 @@ class SurfaceScanModule(BaseModule):
             "surface_scf_energy": scf_surface,
             "sidecar_files": sidecars,
         }
+        if structure_frames:
+            data["structure_frames"] = structure_frames
+            data["structure_frame_count"] = sidecars.get("allxyz_frame_count", len(structure_frames))
+            data["structure_frames_truncated"] = structure_frames_truncated
 
         if steps:
             actual_energies = [row.get("actual_energy_Eh") for row in steps if row.get("actual_energy_Eh") is not None]

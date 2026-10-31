@@ -179,6 +179,34 @@ def _to_int(value: str | None) -> Optional[int]:
         return None
 
 
+def _calculation_occurrence(lines: Sequence[str], index: int) -> int:
+    """Return the zero-based CASSCF occurrence within this parser input."""
+    return max(0, sum(line.strip() == "ORCA-CASSCF" for line in lines[:index + 1]) - 1)
+
+
+def _method_context(lines: Sequence[str], heading: str, index: int) -> Dict[str, Any]:
+    """Scope a printed table to its preceding method-result occurrence."""
+    if heading.upper().startswith("QD-NEVPT2"):
+        stage, anchor = "qd_nevpt2", "qd-nevpt2 results"
+    elif heading.upper().startswith("NEVPT2"):
+        stage, anchor = "nevpt2", "nevpt2 results"
+    else:
+        stage, anchor = "casscf", "orca-casscf"
+    context: Dict[str, Any] = {"method_stage": stage}
+    count = sum(line.strip().lower() == anchor for line in lines[:index + 1])
+    if count:
+        context["method_occurrence"] = count - 1
+    return context
+
+
+def _reported_casscf_convergence(line: str) -> Optional[str]:
+    if "THE CAS-SCF GRADIENT HAS CONVERGED" in line.upper():
+        return "converged"
+    if re.search(r"CAS-?SCF.*(?:NOT\s+CONVERG|FAILED\s+TO\s+CONVERG)", line, re.I):
+        return "not_converged"
+    return None
+
+
 def _numbers(text: str) -> List[float]:
     return [float(value) for value in re.findall(_FLOAT_RE, text)]
 
@@ -307,6 +335,8 @@ class CASSCFModule(BaseModule):
                 {
                     **state,
                     "block_index": block.get("block_index"),
+                    "block_occurrence": block.get("block_occurrence"),
+                    "calculation_occurrence": block.get("calculation_occurrence"),
                     "multiplicity": block.get("multiplicity"),
                 }
                 for block in state_blocks
@@ -572,24 +602,50 @@ class CASSCFModule(BaseModule):
         """Parse every CAS-SCF macro-iteration so convergence evolution is preserved."""
         start = _find_exact(lines, "CAS-SCF ITERATIONS")
         if start == -1:
-            return {}
+            evidence = [
+                {"source_line": index + 1, "status": status, "text": line.strip()}
+                for index, line in enumerate(lines)
+                if (status := _reported_casscf_convergence(line)) is not None
+            ]
+            status = evidence[-1]["status"] if evidence else "not_confirmed"
+            return {
+                "status": status,
+                "converged": status == "converged",
+                "macro_iterations": [],
+                "n_macro_iterations": 0,
+                "converged_iteration": None,
+                "status_evidence": evidence,
+            }
+        next_calculation = _find_exact(lines, "ORCA-CASSCF", start + 1)
+        scope_end = next_calculation if next_calculation != -1 else len(lines)
         end = _find_exact(lines, "CASSCF RESULTS", start + 1)
-        if end == -1:
-            end = len(lines)
+        has_results = end != -1 and end < scope_end
+        if not has_results:
+            end = scope_end
 
         iterations: List[Dict[str, Any]] = []
         current: Optional[Dict[str, Any]] = None
         pending_option: Optional[Dict[str, Any]] = None
         converged_iteration: Optional[int] = None
         pending_final_printing_iteration = False
+        reported_status: Optional[str] = None
+        status_evidence: List[Dict[str, Any]] = []
 
-        for line in lines[start + 1:end]:
+        for line_index in range(start + 1, end):
+            line = lines[line_index]
+            event_status = _reported_casscf_convergence(line)
+            if event_status:
+                reported_status = event_status
+                if event_status == "converged":
+                    converged_iteration = current.get("macro_iteration") if current else None
+                status_evidence.append({"source_line": line_index + 1, "status": reported_status, "text": line.strip()})
             macro_match = re.match(r"^\s*MACRO-ITERATION\s+(\d+):", line, re.I)
             if macro_match:
                 if current is not None:
                     iterations.append(current)
                 current = {
                     "macro_iteration": int(macro_match.group(1)),
+                    "phase": "optimization",
                     "ci_iterations": [],
                     "orbital_options": [],
                     "events": [],
@@ -723,21 +779,22 @@ class CASSCFModule(BaseModule):
         if current is not None:
             iterations.append(current)
 
-        if not iterations:
-            return {}
-
         final_metrics = next(
             (
                 iteration
                 for iteration in reversed(iterations)
                 if "energy_Eh" in iteration
             ),
-            iterations[-1],
+            iterations[-1] if iterations else {},
         )
+        normal_termination = any("ORCA TERMINATED NORMALLY" in line for line in lines[start + 1:scope_end])
+        status = reported_status or ("not_confirmed" if has_results or normal_termination else "incomplete_output")
         return {
             "macro_iterations": iterations,
             "n_macro_iterations": len(iterations),
-            "converged": converged_iteration is not None,
+            "converged": status == "converged",
+            "status": status,
+            "status_evidence": status_evidence,
             "converged_iteration": converged_iteration,
             "final": dict(final_metrics),
         }
@@ -787,13 +844,17 @@ class CASSCFModule(BaseModule):
         current_block: Optional[Dict[str, Any]] = None
         current_root: Optional[Dict[str, Any]] = None
 
-        for line in lines:
+        for line_index, line in enumerate(lines):
             block_match = _STATE_BLOCK_RE.match(line)
             if block_match:
                 if current_block is not None:
                     blocks.append(current_block)
                 current_block = {
+                    **_method_context(lines, "CASSCF", line_index),
                     "block_index": int(block_match.group("block")),
+                    "block_occurrence": len(blocks),
+                    "calculation_occurrence": _calculation_occurrence(lines, line_index),
+                    "source_line": line_index + 1,
                     "multiplicity": int(block_match.group("mult")),
                     "nroots": int(block_match.group("nroots")),
                     "roots": [],
@@ -809,6 +870,11 @@ class CASSCFModule(BaseModule):
                 "DENSITY MATRIX",
                 "SPIN-DENSITY MATRIX",
                 "ENERGY COMPONENTS",
+                "NEVPT2 Results",
+                "QD-NEVPT2 Results",
+                "ORCA-CASSCF",
+                "CASSCF RESULTS",
+                "ORCA POPULATION ANALYSIS",
             }:
                 blocks.append(current_block)
                 current_block = None
@@ -818,7 +884,12 @@ class CASSCFModule(BaseModule):
             root_match = _ROOT_RE.match(line)
             if root_match:
                 current_root = {
+                    **{key: current_block[key] for key in ("method_stage", "method_occurrence") if key in current_block},
                     "root": int(root_match.group("root")),
+                    "block_index": current_block["block_index"],
+                    "block_occurrence": current_block["block_occurrence"],
+                    "calculation_occurrence": current_block["calculation_occurrence"],
+                    "source_line": line_index + 1,
                     "energy_Eh": float(root_match.group("energy")),
                     "configurations": [],
                 }
@@ -856,13 +927,21 @@ class CASSCFModule(BaseModule):
         start = _find_exact(lines, heading)
         if start == -1:
             return {}
-        transitions: Dict[str, Any] = {"states": []}
-        for line in lines[start + 1:]:
+        occurrence = _calculation_occurrence(lines, start)
+        method_context = _method_context(lines, heading, start)
+        transitions: Dict[str, Any] = {"states": [], "source_line": start + 1, "calculation_occurrence": occurrence, **method_context}
+        for line_index in range(start + 1, len(lines)):
+            line = lines[line_index]
+            if line.strip().startswith(("NEVPT2", "QD-NEVPT2", "SA-CASSCF", "DENSITY MATRIX", "SPIN-DENSITY MATRIX", "ENERGY COMPONENTS", "ORCA-CASSCF", "CAS-SCF STATES", "CASSCF RESULTS")):
+                break
             lowest_match = _LOWEST_ROOT_RE.search(line)
             if lowest_match:
                 transitions["lowest_root"] = {
+                    **method_context,
                     "root": int(lowest_match.group("root")),
                     "multiplicity": int(lowest_match.group("mult")),
+                    "calculation_occurrence": occurrence,
+                    "source_line": line_index + 1,
                     "energy_Eh": float(lowest_match.group("energy")),
                     "energy_eV": float(lowest_match.group("ev")),
                 }
@@ -872,9 +951,12 @@ class CASSCFModule(BaseModule):
             if row_match:
                 transitions["states"].append(
                     {
+                        **method_context,
                         "state": int(row_match.group("state")),
                         "root": int(row_match.group("root")),
                         "multiplicity": int(row_match.group("mult")),
+                        "calculation_occurrence": occurrence,
+                        "source_line": line_index + 1,
                         "delta_energy_Eh": float(row_match.group("de_au")),
                         "delta_energy_eV": float(row_match.group("de_ev")),
                         "delta_energy_cm-1": float(row_match.group("de_cm")),
@@ -909,16 +991,24 @@ class CASSCFModule(BaseModule):
         all_columns: set[int] = set()
         trace: Optional[float] = None
         started = False
+        diagnostics: List[str] = []
+        decimal_places: set[int] = set()
+        exponents: set[int] = set()
+        last_line = start + 1
 
-        for line in lines[start + 1:]:
+        for line_index in range(start + 1, len(lines)):
+            line = lines[line_index]
             trace_match = _TRACE_RE.search(line)
             if trace_match and (trace_kind is None or trace_match.group("kind").lower() == trace_kind):
                 trace = float(trace_match.group("trace"))
+                last_line = line_index + 1
                 break
 
             header_match = _MATRIX_HEADER_RE.match(line)
             if header_match:
                 current_columns = [int(item) for item in line.split()]
+                if len(set(current_columns)) != len(current_columns):
+                    diagnostics.append(f"Repeated matrix columns at line {line_index + 1}.")
                 all_columns.update(current_columns)
                 started = True
                 continue
@@ -927,15 +1017,27 @@ class CASSCFModule(BaseModule):
             if row_match and current_columns:
                 row_index = int(row_match.group("row"))
                 values = _numbers(row_match.group("values"))
+                if len(values) != len(current_columns):
+                    diagnostics.append(f"Matrix row/column count mismatch at line {line_index + 1}.")
+                for token in re.findall(_FLOAT_RE, row_match.group("values")):
+                    mantissa, *exponent = re.split("[eE]", token)
+                    decimal_places.add(len(mantissa.partition(".")[2]))
+                    exponents.add(int(exponent[0]) if exponent else 0)
                 row = row_maps.setdefault(row_index, {})
                 for column, value in zip(current_columns, values):
+                    if column in row:
+                        diagnostics.append(f"Repeated matrix cell at line {line_index + 1}.")
                     row[column] = value
                 started = True
+                last_line = line_index + 1
                 continue
 
             stripped = line.strip()
             if started and stripped and not _is_dashed(stripped):
                 if not header_match and not row_match:
+                    if trace_kind is not None:
+                        diagnostics.append(f"Unrecognized density matrix line at {line_index + 1}.")
+                        break
                     if stripped.isupper() or stripped.startswith("***"):
                         break
 
@@ -954,6 +1056,11 @@ class CASSCFModule(BaseModule):
             "matrix": matrix,
             "n_rows": len(rows),
             "n_columns": len(columns),
+            "source": {"line_start": start + 1, "line_end": last_line},
+            "printed_precision": {"decimal_places": sorted(decimal_places),
+                                  "exponent_range": [min(exponents), max(exponents)] if exponents else None,
+                                  "source": "printed matrix tokens"},
+            "diagnostics": diagnostics,
         }
         if trace is not None:
             result["trace"] = trace
@@ -1358,6 +1465,8 @@ class CASSCFModule(BaseModule):
 
         states: List[Dict[str, Any]] = []
         current_mult: Optional[int] = None
+        calculation_occurrence = _calculation_occurrence(lines, start)
+        multiplicity_occurrence = -1
         current: Optional[Dict[str, Any]] = None
         current_hamiltonian: Optional[Dict[str, Any]] = None
         index = start + 1
@@ -1369,6 +1478,7 @@ class CASSCFModule(BaseModule):
                     states.append(current)
                     current = None
                 current_mult = int(mult_match.group("mult"))
+                multiplicity_occurrence += 1
                 current_hamiltonian = None
                 index += 1
                 continue
@@ -1383,8 +1493,12 @@ class CASSCFModule(BaseModule):
                 if current is not None:
                     states.append(current)
                 current = {
+                    **_method_context(lines, "QD-NEVPT2 Results", index),
                     "multiplicity": current_mult,
                     "root": int(root_match.group("root")),
+                    "calculation_occurrence": calculation_occurrence,
+                    "result_block_occurrence": multiplicity_occurrence,
+                    "source_line": index + 1,
                     "configurations": [],
                 }
                 if current_hamiltonian:
@@ -1456,14 +1570,19 @@ class CASSCFModule(BaseModule):
 
         states: List[Dict[str, Any]] = []
         current: Optional[Dict[str, Any]] = None
-        for line in lines[start + 1:end]:
+        occurrence = _calculation_occurrence(lines, start)
+        for line_index in range(start + 1, end):
+            line = lines[line_index]
             root_match = _NEVPT_ROOT_RE.match(line)
             if root_match:
                 if current is not None:
                     states.append(current)
                 current = {
+                    **_method_context(lines, start_heading, line_index),
                     "multiplicity": int(root_match.group("mult")),
                     "root": int(root_match.group("root")),
+                    "calculation_occurrence": occurrence,
+                    "source_line": line_index + 1,
                     "class_corrections": {},
                     "configurations": [],
                 }
@@ -1519,14 +1638,22 @@ class CASSCFModule(BaseModule):
                 ediag_unit = "cm-1"
                 break
         rows: List[Dict[str, Any]] = []
-        for line in lines[start + 1:]:
+        occurrence = _calculation_occurrence(lines, start)
+        method_context = _method_context(lines, heading, start)
+        for line_index in range(start + 1, len(lines)):
+            line = lines[line_index]
+            if line.strip().startswith(("NEVPT2", "QD-NEVPT2", "ORCA-CASSCF")):
+                break
             match = _TOTAL_ENERGY_ROW_RE.match(line)
             if match:
                 rows.append(
                     {
+                        **method_context,
                         "state": int(match.group("state")),
                         "root": int(match.group("root")),
                         "multiplicity": int(match.group("mult")),
+                        "calculation_occurrence": occurrence,
+                        "source_line": line_index + 1,
                         "energy_Eh": float(match.group("energy")),
                         "ediag_index": int(match.group("ediag")),
                         "ediag_value": float(match.group("ediag_value")),
@@ -1549,14 +1676,24 @@ class CASSCFModule(BaseModule):
         if end == -1:
             end = len(lines)
         corrections: List[Dict[str, Any]] = []
-        for line in lines[start + 1:end]:
+        occurrence = _calculation_occurrence(lines, start)
+        method_context = _method_context(lines, "NEVPT2 Results", start)
+        for line_index in range(start + 1, end):
+            line = lines[line_index]
+            if line.strip().startswith(("NEVPT2", "QD-NEVPT2", "ORCA-CASSCF")):
+                break
+            if corrections and (not line.strip() or _is_dashed(line)):
+                break
             match = _TRANSITION_ROW_RE.match(line)
             if match:
                 corrections.append(
                     {
+                        **method_context,
                         "state": int(match.group("state")),
                         "root": int(match.group("root")),
                         "multiplicity": int(match.group("mult")),
+                        "calculation_occurrence": occurrence,
+                        "source_line": line_index + 1,
                         "delta_energy_Eh": float(match.group("de_au")),
                         "delta_energy_eV": float(match.group("de_ev")),
                         "delta_energy_cm-1": float(match.group("de_cm")),
@@ -2041,45 +2178,104 @@ class CASSCFModule(BaseModule):
                     root_lookup=root_lookup,
                     total_energies=qd.get("total_energies") or [],
                     state_results=qd.get("state_results") or [],
+                    match_casscf_roots=False,
                 )
                 if qd_assignments:
                     qd["state_assignments"] = qd_assignments
 
-    def _root_lookup(self, state_blocks: Sequence[Dict[str, Any]]) -> Dict[tuple[int, int], Dict[str, Any]]:
-        lookup: Dict[tuple[int, int], Dict[str, Any]] = {}
+    def _root_lookup(self, state_blocks: Sequence[Dict[str, Any]]) -> Dict[tuple[int, int], List[Dict[str, Any]]]:
+        """Keep every block occurrence; equal multiplicity/root labels can collide."""
+        roots: List[Dict[str, Any]] = []
         for block in state_blocks:
             mult = block.get("multiplicity")
             if not isinstance(mult, int):
                 continue
             for root in block.get("roots", []):
                 if isinstance(root.get("root"), int):
-                    lookup[(mult, root["root"])] = root
+                    roots.append({
+                        **root,
+                        "multiplicity": mult,
+                        **{key: block[key] for key in ("block_index", "block_occurrence", "calculation_occurrence", "symmetry", "irrep") if key in block},
+                    })
+        return self._state_lookup(roots)
+
+    def _state_lookup(self, states: Sequence[Dict[str, Any]]) -> Dict[tuple[int, int], List[Dict[str, Any]]]:
+        lookup: Dict[tuple[int, int], List[Dict[str, Any]]] = {}
+        for state in states:
+            mult, root = state.get("multiplicity"), state.get("root")
+            if isinstance(mult, int) and isinstance(root, int):
+                lookup.setdefault((mult, root), []).append(state)
         return lookup
+
+    def _match_assignment(
+        self,
+        row: Dict[str, Any],
+        lookup: Dict[tuple[int, int], List[Dict[str, Any]]],
+        *,
+        same_method: bool = True,
+    ) -> tuple[Dict[str, Any], Dict[str, Any]]:
+        """Join only compatible scientific labels, never a display state ordinal."""
+        candidates = lookup.get((row.get("multiplicity"), row.get("root")), [])
+        scope_fields = ("calculation_occurrence", "block_index", "block_occurrence", "symmetry", "irrep")
+        required_scope_fields = ("calculation_occurrence",)
+        if same_method:
+            scope_fields += ("method_stage", "method_occurrence", "result_block_occurrence")
+            required_scope_fields += ("method_stage", "method_occurrence")
+        candidates = [
+            candidate for candidate in candidates
+            if all(
+                row.get(key) is None or candidate.get(key) is None or row[key] == candidate[key]
+                for key in scope_fields
+            )
+        ]
+        identity_fields = ("multiplicity", "root", *scope_fields, "state", "source_line")
+        identities = [{key: candidate[key] for key in identity_fields if key in candidate} for candidate in candidates]
+        correspondence: Dict[str, Any] = {
+            "status": "matched" if len(candidates) == 1 else "ambiguous" if candidates else "unmatched",
+            "basis": "multiplicity_root_and_available_scope",
+            "candidate_count": len(candidates),
+        }
+        if len(candidates) == 1:
+            missing_scope = [
+                key for key in required_scope_fields
+                if (row.get(key) is None) != (candidates[0].get(key) is None)
+            ]
+            if missing_scope:
+                correspondence.update({
+                    "status": "ambiguous",
+                    "reason": "incomplete_occurrence_identity",
+                    "missing_scope": missing_scope,
+                    "candidates": identities,
+                })
+                return {}, correspondence
+            correspondence["identity"] = identities[0]
+            correspondence["matched_scope"] = [
+                key for key in scope_fields if row.get(key) is not None and candidates[0].get(key) is not None
+            ]
+            return candidates[0], correspondence
+        if candidates:
+            correspondence["candidates"] = identities
+        return {}, correspondence
 
     def _build_assignments(
         self,
         transitions: Dict[str, Any],
         *,
-        root_lookup: Dict[tuple[int, int], Dict[str, Any]],
+        root_lookup: Dict[tuple[int, int], List[Dict[str, Any]]],
         total_energies: Sequence[Dict[str, Any]] = (),
         state_results: Sequence[Dict[str, Any]] = (),
         transition_corrections: Sequence[Dict[str, Any]] = (),
+        match_casscf_roots: bool = True,
     ) -> List[Dict[str, Any]]:
         rows: List[Dict[str, Any]] = []
-        total_by_state = {row.get("state"): row for row in total_energies}
-        total_by_root = {
-            (row.get("multiplicity"), row.get("root")): row
-            for row in total_energies
-        }
-        result_by_root = {
-            (row.get("multiplicity"), row.get("root")): row
-            for row in state_results
-        }
-        correction_by_state = {row.get("state"): row for row in transition_corrections}
+        total_by_root = self._state_lookup(total_energies)
+        result_by_root = self._state_lookup(state_results)
+        correction_by_root = self._state_lookup(transition_corrections)
 
         lowest = transitions.get("lowest_root") or {}
         if lowest:
             base = {
+                **{key: lowest[key] for key in ("calculation_occurrence", "method_stage", "method_occurrence", "block_index", "block_occurrence", "result_block_occurrence", "symmetry", "irrep", "source_line") if key in lowest},
                 "state": 0,
                 "root": lowest.get("root"),
                 "multiplicity": lowest.get("multiplicity"),
@@ -2090,17 +2286,17 @@ class CASSCFModule(BaseModule):
             }
             if lowest.get("energy_Eh") is not None:
                 base["absolute_energy_Eh"] = lowest.get("energy_Eh")
-            rows.append(self._decorate_assignment(base, root_lookup, total_by_state, total_by_root, result_by_root, correction_by_state))
+            rows.append(self._decorate_assignment(base, root_lookup, total_by_root, result_by_root, correction_by_root, match_casscf_roots=match_casscf_roots))
 
         for state in transitions.get("states") or []:
             rows.append(
                 self._decorate_assignment(
                     dict(state),
                     root_lookup,
-                    total_by_state,
                     total_by_root,
                     result_by_root,
-                    correction_by_state,
+                    correction_by_root,
+                    match_casscf_roots=match_casscf_roots,
                 )
             )
         return rows
@@ -2108,24 +2304,37 @@ class CASSCFModule(BaseModule):
     def _decorate_assignment(
         self,
         row: Dict[str, Any],
-        root_lookup: Dict[tuple[int, int], Dict[str, Any]],
-        total_by_state: Dict[Any, Dict[str, Any]],
-        total_by_root: Dict[tuple[Any, Any], Dict[str, Any]],
-        result_by_root: Dict[tuple[Any, Any], Dict[str, Any]],
-        correction_by_state: Dict[Any, Dict[str, Any]],
+        root_lookup: Dict[tuple[int, int], List[Dict[str, Any]]],
+        total_by_root: Dict[tuple[int, int], List[Dict[str, Any]]],
+        result_by_root: Dict[tuple[int, int], List[Dict[str, Any]]],
+        correction_by_root: Dict[tuple[int, int], List[Dict[str, Any]]],
+        *,
+        match_casscf_roots: bool = True,
     ) -> Dict[str, Any]:
-        key = (row.get("multiplicity"), row.get("root"))
-        root_data = root_lookup.get(key) or {}
-        result = result_by_root.get(key) or {}
-        total = total_by_state.get(row.get("state")) or total_by_root.get(key) or {}
-        correction = correction_by_state.get(row.get("state")) or {}
-
+        root_data, root_match = self._match_assignment(row, root_lookup, same_method=False)
+        if not match_casscf_roots:
+            root_data = {}
+            root_match = {"status": "unresolved", "basis": "qd_mixing_requires_reported_correspondence"}
+        if root_data:
+            for key in ("block_index", "block_occurrence", "calculation_occurrence", "symmetry", "irrep"):
+                if key in root_data:
+                    row.setdefault(key, root_data[key])
+        result, result_match = self._match_assignment(row, result_by_root)
+        total, total_match = self._match_assignment(row, total_by_root)
+        correction, correction_match = self._match_assignment(row, correction_by_root)
+        row["correspondence"] = {
+            "casscf_root": root_match,
+            "pt2_result": result_match,
+            "pt2_total": total_match,
+            "transition_correction": correction_match,
+        }
         if root_data.get("energy_Eh") is not None:
             row["casscf_root_energy_Eh"] = root_data.get("energy_Eh")
         configurations = result.get("configurations") or root_data.get("configurations") or []
         if configurations:
             row["configurations"] = [dict(config) for config in configurations]
             row["dominant_configuration"] = dict(max(configurations, key=lambda item: item.get("weight", 0.0)))
+            row["configuration_source"] = "pt2_result" if result.get("configurations") else "casscf_root"
         for source_key, target_key in (
             ("total_energy_correction_Eh", "root_total_energy_correction_Eh"),
             ("reference_energy_Eh", "root_reference_energy_Eh"),
@@ -2175,6 +2384,7 @@ class CASSCFModule(BaseModule):
         convergence = data.get("convergence") or {}
         if convergence:
             summary["converged"] = convergence.get("converged", False)
+            summary["convergence_status"] = convergence.get("status", "not_confirmed")
             summary["n_macro_iterations"] = convergence.get("n_macro_iterations")
             summary["converged_iteration"] = convergence.get("converged_iteration")
             final = convergence.get("final") or {}
@@ -2628,7 +2838,7 @@ def _casscf_markdown_blocks(
         ("active electrons", summary.get("active_electrons", "—")),
         ("active orbitals", summary.get("active_orbitals", "—")),
         ("final E(CASSCF) Eh", helpers.format_number(summary.get("final_energy_Eh"), ".10f")),
-        ("converged", "yes" if summary.get("converged") else "no"),
+        ("converged", _casscf_convergence_label(casscf)),
         ("macro iterations", summary.get("n_macro_iterations", "—")),
         ("final ||g||", helpers.format_number(summary.get("final_gradient_norm"), ".6g")),
         ("final Max(G)", helpers.format_number(summary.get("final_max_gradient"), ".6g")),
@@ -2937,6 +3147,26 @@ def _nevpt2_markdown_blocks(
     return blocks
 
 
+def _casscf_convergence_status(casscf: Dict[str, Any]) -> str:
+    """Resolve status without treating the legacy false flag as failure evidence."""
+    convergence = casscf.get("convergence") or {}
+    summary = casscf.get("summary") or {}
+    status = convergence.get("status") or summary.get("convergence_status")
+    if status in {"converged", "not_converged", "incomplete_output", "not_confirmed", "not_applicable"}:
+        return str(status)
+    return "converged" if convergence.get("converged") is True or summary.get("converged") is True else "not_confirmed"
+
+
+def _casscf_convergence_label(casscf: Dict[str, Any]) -> str:
+    return {
+        "converged": "yes",
+        "not_converged": "no",
+        "incomplete_output": "incomplete output",
+        "not_confirmed": "not confirmed",
+        "not_applicable": "not applicable",
+    }[_casscf_convergence_status(casscf)]
+
+
 def _casscf_comparison_blocks(
     datasets: List[Dict[str, Any]],
     labels: List[str],
@@ -2959,7 +3189,7 @@ def _casscf_comparison_blocks(
                 label,
                 active,
                 helpers.format_number(summary.get("final_energy_Eh"), ".10f"),
-                "yes" if summary.get("converged") else "no",
+                _casscf_convergence_label(casscf),
                 summary.get("n_macro_iterations", "—"),
                 helpers.format_number(summary.get("final_gradient_norm"), ".3e"),
                 summary.get("state_count", "—"),
@@ -3079,17 +3309,24 @@ def _write_casscf_csv_files(
     files: List[Path] = []
     summary = casscf.get("summary") or {}
     if summary:
+        convergence_status = _casscf_convergence_status(casscf)
+        summary_export = {
+            **summary,
+            "convergence_status": convergence_status,
+            "converged": convergence_status == "converged" if convergence_status in {"converged", "not_converged"} else None,
+        }
         files.append(
             write_csv(
                 directory,
                 f"{stem}_casscf_summary.csv",
-                [summary],
+                [summary_export],
                 [
                     "method_label",
                     "active_electrons",
                     "active_orbitals",
                     "final_energy_Eh",
                     "converged",
+                    "convergence_status",
                     "n_macro_iterations",
                     "converged_iteration",
                     "state_count",

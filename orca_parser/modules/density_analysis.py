@@ -487,6 +487,7 @@ def _detect_density_sidecars(context: Dict[str, Any]) -> List[Dict[str, Any]]:
         return []
     directory = Path(str(source_dir))
     sidecars: List[Dict[str, Any]] = []
+    seen: set[str] = set()
     for suffix, role in (
         (".densities", "density_container"),
         (".densitiesinfo", "density_container_index"),
@@ -495,7 +496,33 @@ def _detect_density_sidecars(context: Dict[str, Any]) -> List[Dict[str, Any]]:
         path = directory / f"{source_stem}{suffix}"
         if path.exists():
             sidecars.append({"role": role, "file": path.name, "size_bytes": path.stat().st_size})
+            seen.add(path.name)
+    for pattern in (f"{source_stem}*.cube", f"{source_stem}*.cub", f"{source_stem}*.plt"):
+        for path in sorted(directory.glob(pattern)):
+            if not path.is_file() or path.name in seen:
+                continue
+            sidecars.append({
+                "role": _density_plot_sidecar_role(path),
+                "file": path.name,
+                "size_bytes": path.stat().st_size,
+            })
+            seen.add(path.name)
     return sidecars
+
+
+def _density_plot_sidecar_role(path: Path) -> str:
+    name = path.name.lower()
+    suffix = path.suffix.lower()
+    format_label = "plot" if suffix == ".plt" else "cube"
+    if any(token in name for token in ("esp", "mep", "vpot", "potential")):
+        return f"electrostatic_potential_{format_label}"
+    if any(token in name for token in ("spindens", "spin_density", "spin")):
+        return f"spin_density_{format_label}"
+    if any(token in name for token in ("diffdens", "difference", "density_difference", "ddens")):
+        return f"density_difference_{format_label}"
+    if any(token in name for token in ("eldens", "electron_density", "density")):
+        return f"electron_density_{format_label}"
+    return f"volumetric_density_{format_label}"
 
 
 def _group_by_stage(analyses: Sequence[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -526,18 +553,31 @@ def _build_summary(
         if stage and kind:
             stage_to_kinds.setdefault(str(stage), set()).add(str(kind))
     required_triple = {"scf", "mp2_unrelaxed", "mp2_relaxed"}
-    return {
+    sidecar_roles = sorted({str(item.get("role", "")) for item in sidecars if item.get("role")})
+    volumetric_artifact_count = sum(
+        1
+        for item in sidecars
+        if str(item.get("role", "")).endswith("_cube") or str(item.get("role", "")).endswith("_plot")
+    )
+    summary: Dict[str, Any] = {
         "analysis_count": len(analyses),
         "mp2_density_formation_count": len(formations),
         "density_dipole_count": len(dipoles),
         "stages": stages,
         "density_kinds": density_kinds,
         "sidecar_file_count": len(sidecars),
+        "volumetric_artifact_count": volumetric_artifact_count,
+        "surface_ready": volumetric_artifact_count > 0,
+        "has_density_container": "density_container" in sidecar_roles,
+        "has_density_container_index": "density_container_index" in sidecar_roles,
         "has_initial_and_final_triples": (
             required_triple.issubset(stage_to_kinds.get("initial", set()))
             and required_triple.issubset(stage_to_kinds.get("final", set()))
         ),
     }
+    if sidecar_roles:
+        summary["sidecar_roles"] = sidecar_roles
+    return summary
 
 
 def _format_number(value: Any, spec: str = ".6g") -> str:

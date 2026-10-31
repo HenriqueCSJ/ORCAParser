@@ -67,6 +67,10 @@ _DIPOLE_ROW_RE = re.compile(
     re.I,
 )
 _OCCUPATION_RE = re.compile(rf"N\[\s*(?P<index>\d+)\s*\]\s*=\s*(?P<occupation>{_FLOAT})")
+_EOM_STEOM_CALCULATION_RE = re.compile(
+    r"\b(?:RHF|UHF|ROHF)?\s*(?:EOM(?:-DLPNO)?-CCSD|STEOM-CCSD)\s+CALCULATION\b",
+    re.I,
+)
 
 
 class CoupledClusterModule(BaseModule):
@@ -213,10 +217,11 @@ def _looks_like_eom_steom_output(lines: Sequence[str], context: Dict[str, Any]) 
     }
     if any("STEOM" in token or "EOM" in token for token in tokens):
         return True
-    return any(
-        re.search(r"\b[RU]?HF\s+(?:EOM-DLPNO-CCSD|STEOM-CCSD)\s+CALCULATION\b", line, re.I)
-        for line in lines
-    )
+    return any(_is_eom_steom_calculation_header(line) for line in lines)
+
+
+def _is_eom_steom_calculation_header(line: str) -> bool:
+    return bool(_EOM_STEOM_CALCULATION_RE.search(line))
 
 
 def _parse_mdci_input(context: Dict[str, Any]) -> Dict[str, Any]:
@@ -524,7 +529,7 @@ def _parse_cis_seed_results(lines: Sequence[str]) -> Dict[str, Any]:
         if current is not None and (
             "UNRELAXED EXCITED STATE DIPOLE MOMENTS" in upper
             or "STATE AVERAGED NATURAL ORBITALS" in upper
-            or "RHF EOM-DLPNO-CCSD" in upper
+            or _is_eom_steom_calculation_header(line)
         ):
             break
         root_match = _IROOT_RE.match(line)
@@ -561,8 +566,7 @@ def _parse_eom_steom_calculation_blocks(lines: Sequence[str]) -> List[Dict[str, 
     starts = [
         idx
         for idx, line in enumerate(lines)
-        if "RHF EOM-DLPNO-CCSD CALCULATION" in line.upper()
-        or "RHF STEOM-CCSD CALCULATION" in line.upper()
+        if _is_eom_steom_calculation_header(line)
     ]
     blocks: List[Dict[str, Any]] = []
     for block_index, start in enumerate(starts):
@@ -1025,7 +1029,17 @@ def _build_eom_steom_summary(data: Dict[str, Any]) -> Dict[str, Any]:
         summary["steom_root_count"] = len(roots)
         summary["lowest_steom_root_eV"] = min(root.get("energy_eV", float("inf")) for root in roots)
     if data.get("eom_blocks"):
-        summary["eom_block_count"] = len(data["eom_blocks"])
+        eom_blocks = data["eom_blocks"]
+        summary["eom_block_count"] = len(eom_blocks)
+        eom_roots = [
+            root
+            for block in eom_blocks
+            for root in (block.get("roots") or [])
+            if root.get("energy_eV") is not None
+        ]
+        if eom_roots:
+            summary["eom_root_count"] = len(eom_roots)
+            summary["lowest_eom_root_eV"] = min(root.get("energy_eV", float("inf")) for root in eom_roots)
     spectra = data.get("spectra") or {}
     if spectra.get("table_count"):
         summary["spectrum_table_count"] = spectra["table_count"]

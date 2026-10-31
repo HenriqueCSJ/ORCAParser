@@ -345,7 +345,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ParserSectionPlugin("qro", QROModule),
     ),
     parser_aliases=(
-        ParserSectionAlias(name="mos", section_keys=("orbital_energies", "qro")),
+        ParserSectionAlias(name="mos", section_keys=("orbital_energies", "qro", "molecular_orbitals", "basis_definitions")),
     ),
     markdown_sections=(
         FRONTIER_ORBITALS_MARKDOWN_SECTION_PLUGIN,

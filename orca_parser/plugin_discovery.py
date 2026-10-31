@@ -41,7 +41,10 @@ def _iter_plugin_module_names(package_name: str) -> tuple[str, ...]:
 
     module_names: list[str] = []
     for module_info in pkgutil.iter_modules(package_path):
-        if module_info.name.startswith("_"):
+        # Sync/backup copies such as module-NotebookAW.py are not Python
+        # identifiers, but pkgutil still reports them. Importing those copies
+        # executes the same bundle twice and prevents the package starting.
+        if module_info.name.startswith("_") or not module_info.name.isidentifier():
             continue
         module_names.append(f"{package_name}.{module_info.name}")
     return tuple(sorted(module_names))

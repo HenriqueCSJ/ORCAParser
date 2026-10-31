@@ -53,7 +53,11 @@ _AUXILIARY_ATOM_FILE_RE = re.compile(
     r"_atom\d+\.(?:out|log)$",
     re.IGNORECASE,
 )
-_INPUT_NAME_RE = re.compile(r"^NAME\s*=\s*(\S+)")
+_AUXILIARY_DIAGNOSTIC_FILE_RE = re.compile(
+    r"(?:^|[_-])diag(?:nostic)?\.(?:out|log)$",
+    re.IGNORECASE,
+)
+_INPUT_NAME_RE = re.compile(r"^NAME\s*=\s*(\S+)", re.IGNORECASE)
 _INPUT_END_RE = re.compile(r"\*{4}END OF INPUT\*{4}", re.IGNORECASE)
 _INPUT_ECHO_LINE_RE = re.compile(r"^\|\s*(\d+)>\s*(.*)$")
 _INPUT_BANG_RE = re.compile(r"^\|\s*\d+>\s*!\s*(.+)$")
@@ -205,8 +209,12 @@ def _parse_input_echo(lines: List[str]) -> Dict[str, Any]:
 
 
 def is_auxiliary_orca_file(path: str | Path) -> bool:
-    """Return True for ORCA helper atom/ECP files such as ``*_atom83.out``."""
-    return bool(_AUXILIARY_ATOM_FILE_RE.search(Path(path).name))
+    """Return True for ORCA helper files, not primary parse targets."""
+    name = Path(path).name
+    return bool(
+        _AUXILIARY_ATOM_FILE_RE.search(name)
+        or _AUXILIARY_DIAGNOSTIC_FILE_RE.search(name)
+    )
 
 
 def _resolve_sections(sections) -> Optional[set]:
@@ -263,7 +271,7 @@ class ORCAParser:
             * ``"all"``        — everything (default)
             * ``"charges"``    — mulliken, loewdin, hirshfeld, mbis, chelpg
             * ``"population"`` — mulliken, loewdin, mayer
-            * ``"mos"``        — orbital_energies, qro
+            * ``"mos"``        — orbital_energies, qro, molecular_orbitals, basis_definitions
             * ``"bonds"``      — mayer, loewdin
             * ``"nbo"``        — nbo
             * ``"dipole"``     — dipole
@@ -279,7 +287,7 @@ class ORCAParser:
 
         if is_auxiliary_orca_file(self.filepath):
             raise ValueError(
-                "Auxiliary ORCA atom/ECP files are not included in parsing: "
+                "Auxiliary ORCA helper/diagnostic files are not included in parsing: "
                 f"{self.filepath.name}"
             )
 
@@ -391,6 +399,16 @@ class ORCAParser:
             goat_max_relative_energy_kcal_mol=goat_max_relative_energy_kcal_mol,
             detail_scope=detail_scope,
         )
+
+    def release_source_lines(self) -> None:
+        """Release the in-memory raw output after parsing/exporting.
+
+        Parsed results in :attr:`data` remain available.  This is primarily
+        useful for recursive CLI batches, where retaining hundreds of
+        megabytes of raw lines per completed job can otherwise trigger the
+        operating system's out-of-memory killer.
+        """
+        self._lines.clear()
 
     # ---------------------------------------------------------------- #
     # Class-level utilities                                             #
@@ -547,6 +565,9 @@ class ORCAParser:
 
     def _postprocess_results(self, results: Dict[str, Any]) -> None:
         """Promote cross-module derived metadata after all modules finish."""
+        if results.get("molecular_orbitals"):
+            from .wavefunction_sources import build_wavefunction_sources
+            results["wavefunction_sources"] = build_wavefunction_sources(results, self._lines)
         meta = results.get("metadata")
         if not isinstance(meta, dict):
             return

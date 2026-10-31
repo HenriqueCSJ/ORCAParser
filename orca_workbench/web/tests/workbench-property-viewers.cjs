@@ -1,0 +1,98 @@
+// Shared property viewer behavior over synthetic molecular/property data.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+async function download(page, action) {
+  const pending=page.waitForEvent("download"); await action(); const item=await pending;
+  const chunks=[]; for await (const chunk of await item.createReadStream()) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+}
+async function main() {
+  const {createServer}=await import("vite");
+  const server=await createServer({root:path.resolve(__dirname,".."),logLevel:"error",server:{host:"127.0.0.1",port:5193,strictPort:true,open:false}});
+  let browser;
+  try {
+    await server.listen(); browser=await chromium.launch({channel:process.env.WORKBENCH_BROWSER_CHANNEL||"msedge",headless:true});
+    const page=await browser.newPage({viewport:{width:1550,height:1050},acceptDownloads:true});
+    const errors=[]; page.on("pageerror",error=>errors.push(String(error)));
+    const atoms=Array.from({length:126},(_,i)=>({element:"C",x:(i%14)*1.4,y:Math.floor(i/14)*1.4,z:(i%3)*0.1}));
+    const atomic_charges=atoms.map((_,atom_index)=>({atom_index,element:"C",charge:(atom_index-63)/100,spin_population:atom_index/1000}));
+    const properties={geometry:{atoms},alternate_geometry:{atoms:atoms.map(row=>({...row,z:row.z+1}))},mulliken:{atomic_charges},dipole:{total_dipole_Debye:{x:1,y:2,z:0},magnitude_Debye:Math.sqrt(5)}};
+    properties.density_analysis={summary:{},analyses:Array.from({length:31},(_,index)=>({stage:`pass-${index+1}`,density_kind:"synthetic",line_start:index*10,late_detail:{source:index}})),dipoles:[{stage:"complete",density_kind:"test",magnitude_Debye:1,total_dipole_Debye:{x:1,y:0,z:0}},{stage:"incomplete",density_kind:"test",total_dipole_Debye:{x:1}}],sidecar_files:[]};
+    const job={id:"properties-fixture",batch_id:"fixture",name:"properties-fixture.out",path:"/fixture/properties-fixture.out",status:"parsed",warnings:[],output_paths:[]};
+    const batch={id:"fixture",status:"finished",jobs:[job]};
+    await page.route("**/api/**",async route=>{
+      const pathname=new URL(route.request().url()).pathname;
+      let body;
+      if(pathname==="/api/health")body={ok:true,name:"Synthetic property fixture",version:"test"};
+      else if(pathname==="/api/plugin-options")body={options:[]};
+      else if(pathname==="/api/sample-files")body={files:[{...job,parent:"/fixture"}]};
+      else if(pathname==="/api/batches"||pathname==="/api/batches/fixture")body=batch;
+      else if(pathname.endsWith("/properties"))body={property_keys:Object.keys(properties),properties};
+      else if(pathname.endsWith("/provenance"))body={text:"Synthetic fixture",warnings:[]};
+      else if(pathname.endsWith("/snapshots"))body={snapshots:{}};
+      else if(pathname.endsWith("/wavefunctions"))body={job_id:job.id,sources:[],diagnostics:["Synthetic fixture has no wavefunction data."]};
+      else if(pathname==="/api/native-tools")body={tools:[],diagnostics:[]};
+      else throw new Error(`Unexpected fixture request ${pathname}`);
+      await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(body)});
+    });
+    await page.goto("http://127.0.0.1:5193");
+    await page.getByRole("button",{name:"Load samples",exact:true}).click();
+    await page.getByRole("button",{name:"Charges & spin",exact:true}).click();
+    assert.equal(await page.locator("#moleculeStructurePlot").count(),0,"Multiple geometries require explicit choice");
+    const coords=page.getByLabel("Charge/spin coordinates",{exact:true});
+    await coords.selectOption({label:"Geometry / Atoms"});
+    assert.equal(await page.locator("#moleculeStructurePlot .molecule-atom-core").count(),126);
+    await page.getByRole("button",{name:"Fit molecule view",exact:true}).click();
+    const grid=page.locator(".table-preview").filter({has:page.getByRole("heading",{name:"Atomic charge and spin values",exact:true})});
+    await grid.getByRole("button",{name:"Last page",exact:true}).click();
+    assert.ok((await grid.innerText()).includes("Page 6 of 6"));
+    const all=await download(page,()=>grid.getByRole("button",{name:"Export table",exact:true}).click());
+    assert.equal(all.trim().split(/\r?\n/).length,127);
+    await page.getByLabel("Charge/spin property",{exact:true}).selectOption("spin");
+    await page.getByLabel("Atom property",{exact:true}).waitFor({state:"attached"});
+    assert.equal(await page.getByLabel("Atom property",{exact:true}).inputValue(),"spin-mulliken","New scheme must remain active instead of being reset by stale scheme validation");
+    await page.locator(".molecule-tool-menu-export summary").click();
+    const html=await download(page,()=>page.getByRole("button",{name:"Export standalone HTML",exact:true}).click());
+    assert.ok(html.includes("geometry_source")&&html.includes("geometry.atoms")&&html.includes("unverified"));
+    assert.ok(html.includes("spin"));
+    await coords.selectOption("");
+    assert.equal(await page.locator("#moleculeStructurePlot").count(),0,"Coordinate selection can be cleared");
+    await page.getByRole("button",{name:"Electrostatics",exact:true}).click();
+    assert.equal(await page.locator("#moleculeStructurePlot").count(),0);
+    await page.getByLabel("Electrostatics coordinates",{exact:true}).selectOption({label:"Geometry / Atoms"});
+    assert.equal(await page.locator("#moleculeStructurePlot .molecule-atom-core").count(),126);
+    assert.equal(await page.locator("#moleculeStructurePlot .molecule-dipole-head").count(),1);
+    assert.ok(await page.locator("#moleculeStructurePlot .molecule-bond").count()>220,"Shared molecular scene retains bonds beyond previous220 limit");
+    await page.locator(".molecule-tool-menu-export summary").click();
+    const dipoleHtml=await download(page,()=>page.getByRole("button",{name:"Export standalone HTML",exact:true}).click());
+    assert.ok(dipoleHtml.includes("vector_Debye")&&dipoleHtml.includes("geometry_source"));
+    await page.locator(".molecule-tool-menu-export summary").click();
+    await page.getByText("Electrostatics method notes and exports",{exact:true}).click();
+    const electroReport=JSON.parse(await download(page,()=>page.getByRole("button",{name:"Export electrostatics protocol",exact:true}).click()));
+    assert.equal(electroReport.geometry_source.path,"geometry.atoms");
+    assert.equal(electroReport.geometry_source.association,"unverified");
+    await page.getByRole("button",{name:"Densities",exact:true}).click();
+    await page.getByText("Parsed density analyses, dipoles and source files",{exact:true}).click();
+    assert.equal(await page.locator("#moleculeStructurePlot").count(),0);
+    await page.getByLabel("Density coordinates",{exact:true}).selectOption({label:"Geometry / Atoms"});
+    assert.equal(await page.locator("#moleculeStructurePlot .molecule-atom-core").count(),126);
+    assert.equal(await page.locator("#moleculeStructurePlot .molecule-dipole-head").count(),1);
+    await page.locator(".density-dipole-row").filter({hasText:"incomplete"}).click();
+    assert.equal(await page.locator("#moleculeStructurePlot .molecule-dipole-head").count(),0,"Incomplete density record is retained without an invented vector");
+    const passes=page.locator(".table-preview").filter({has:page.getByRole("heading",{name:"Density analysis passes",exact:true})});
+    await passes.getByRole("button",{name:"Last page",exact:true}).click();
+    assert.ok((await passes.innerText()).includes("pass-31"));
+    const passCsv=await download(page,()=>passes.getByRole("button",{name:"Export table",exact:true}).click());
+    assert.equal(passCsv.trim().split(/\r?\n/).length,32);
+    properties.dipole.total_dipole_Debye={x:1,y:2};
+    await page.reload();
+    await page.getByRole("button",{name:"Load samples",exact:true}).click();
+    await page.getByRole("button",{name:"Electrostatics",exact:true}).click();
+    await page.getByLabel("Electrostatics coordinates",{exact:true}).selectOption({label:"Geometry / Atoms"});
+    assert.equal(await page.locator("#moleculeStructurePlot .molecule-dipole-head").count(),0,"Missing vector components cannot be substituted by zero to draw a direction");
+    assert.deepEqual(errors,[]);
+    console.log("PASS: Charges/spin, Electrostatics and density dipoles share viewer controls,126 atoms, complete grids/exports, explicit coordinates, property switching and incomplete-vector handling.");
+  } finally {if(browser)await browser.close();await server.close();}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

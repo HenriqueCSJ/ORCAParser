@@ -10,6 +10,7 @@ Multi-molecule   → compare()
 
 from __future__ import annotations
 
+from copy import deepcopy
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -75,6 +76,160 @@ from .markdown_section_registry import (
 
 
 AU_TO_DEBYE = 2.541746473
+
+_PRE_RENDERED_COMPARISON_REPORT_KEY = "__orca_pre_rendered_comparison_report__"
+_COMPARISON_LABEL_TOKEN = "__ORCA_COMPARISON_LABEL_8F7B6C2D__"
+
+
+def _copy_selected(mapping: Any, keys: tuple[str, ...]) -> Dict[str, Any]:
+    """Deep-copy selected keys from a mapping when they are present."""
+    if not isinstance(mapping, dict):
+        return {}
+    return {
+        key: deepcopy(mapping[key])
+        for key in keys
+        if key in mapping
+    }
+
+
+def _surface_scan_comparison_snapshot(section: Any) -> Dict[str, Any]:
+    """Keep only relaxed-scan fields used by comparison summary tables."""
+    return _copy_selected(
+        section,
+        (
+            "mode",
+            "n_parameters",
+            "n_constrained_optimizations",
+            "parameters",
+            "actual_energy_span_kcal_mol",
+        ),
+    )
+
+
+def _excited_state_comparison_snapshot(section: Any) -> Dict[str, Any]:
+    """Keep only excited-state optimization fields used in comparisons."""
+    return _copy_selected(
+        section,
+        (
+            "input_block",
+            "target_root",
+            "target_multiplicity",
+            "target_state_label",
+            "followiroot",
+            "socgrad",
+            "final_root",
+        ),
+    )
+
+
+def prepare_comparison_dataset(
+    data: Dict[str, Any],
+    *,
+    goat_max_relative_energy_kcal_mol=RENDER_OPTION_UNSET,
+    detail_scope: str = "auto",
+) -> Dict[str, Any]:
+    """Build a low-memory dataset for deferred CLI comparison rendering.
+
+    The CLI has already written each complete per-file artifact before this
+    function is called.  Retaining every parsed payload (and every raw output
+    line) until the final comparison makes recursive batches consume memory in
+    proportion to the total archive size.  This snapshot pre-renders the
+    compact individual-report portion and retains only fields used by the
+    cross-job summary tables.
+
+    Unknown extension keys are preserved for plugin compatibility.  Large
+    built-in sections that have no comparison renderer are intentionally
+    omitted because their full content is already present in the pre-rendered
+    individual report.
+    """
+    render_options = _build_render_options(
+        comparison=True,
+        detail_scope=detail_scope,
+        goat_max_relative_energy_kcal_mol=goat_max_relative_energy_kcal_mol,
+    )
+    report_template = _render_molecule_registry(
+        data,
+        heading_level=2,
+        display_label=_COMPARISON_LABEL_TOKEN,
+        source_display=_COMPARISON_LABEL_TOKEN,
+        render_options=render_options,
+    )
+
+    passthrough_keys = {
+        "source_file",
+        "plugin_options",
+        "context",
+        "metadata",
+        "job_snapshot",
+        "basis_set",
+        "scf",
+        "geometry",
+        "orbital_energies",
+        "dipole",
+        "qro",
+        "epr",
+        "mulliken",
+        "loewdin",
+        "hirshfeld",
+        "mbis",
+        "chelpg",
+        "final_snapshot",
+    }
+    report_only_builtin_keys = {
+        "mayer",
+        "solvation",
+        "nbo",
+        "goat",
+        "geom_opt",
+        "vibrations",
+        "density_analysis",
+        "coupled_cluster",
+        "eom_steom",
+    }
+
+    snapshot: Dict[str, Any] = {}
+    for key, value in data.items():
+        if key in passthrough_keys:
+            snapshot[key] = deepcopy(value)
+        elif key in report_only_builtin_keys:
+            continue
+        elif key == "casscf":
+            summary = _copy_selected(value, ("summary",))
+            if summary:
+                snapshot[key] = summary
+        elif key == "surface_scan":
+            scan = _surface_scan_comparison_snapshot(value)
+            if scan:
+                snapshot[key] = scan
+        elif key == "tddft":
+            excited = _excited_state_comparison_snapshot(
+                value.get("excited_state_optimization")
+                if isinstance(value, dict)
+                else None
+            )
+            if excited:
+                snapshot[key] = {"excited_state_optimization": excited}
+        elif key == "job_series":
+            if not isinstance(value, dict):
+                continue
+            series: Dict[str, Any] = {}
+            scan = _surface_scan_comparison_snapshot(value.get("surface_scan"))
+            excited = _excited_state_comparison_snapshot(
+                value.get("excited_state_optimization")
+            )
+            if scan:
+                series["surface_scan"] = scan
+            if excited:
+                series["excited_state_optimization"] = excited
+            if series:
+                snapshot[key] = series
+        else:
+            # Preserve third-party/plugin payloads. Built-in large sections
+            # are handled explicitly above, so normal CLI batches stay small.
+            snapshot[key] = deepcopy(value)
+
+    snapshot[_PRE_RENDERED_COMPARISON_REPORT_KEY] = report_template
+    return snapshot
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -299,15 +454,19 @@ def _render_comparison_registry(
 
     blocks.append("---\n# Individual Reports")
     for label, dataset in zip(labels, datasets):
-        blocks.append(
-            _render_molecule_registry(
-                dataset,
-                heading_level=2,
-                display_label=label,
-                source_display=label,
-                render_options=render_options,
+        pre_rendered = dataset.get(_PRE_RENDERED_COMPARISON_REPORT_KEY)
+        if isinstance(pre_rendered, str):
+            blocks.append(pre_rendered.replace(_COMPARISON_LABEL_TOKEN, label))
+        else:
+            blocks.append(
+                _render_molecule_registry(
+                    dataset,
+                    heading_level=2,
+                    display_label=label,
+                    source_display=label,
+                    render_options=render_options,
+                )
             )
-        )
 
     return "\n\n".join(blocks) + "\n"
 
@@ -360,7 +519,9 @@ def _table(rows) -> str:
     if not rows:
         return ""
     rows = [tuple(str(c) for c in r) for r in rows]
-    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    column_count = max(len(row) for row in rows)
+    rows = [row + ("",) * (column_count - len(row)) for row in rows]
+    widths = [max(len(r[i]) for r in rows) for i in range(column_count)]
     sep    = "| " + " | ".join("-" * w for w in widths) + " |"
     lines  = []
     for idx, row in enumerate(rows):
