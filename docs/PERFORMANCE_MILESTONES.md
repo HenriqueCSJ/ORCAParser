@@ -332,6 +332,9 @@ files remain milestone 6.
 Status: verified client substep, checkpoint
 `checkpoint/performance-m4b2-20261031`. Generic table paging remains 4B3; the
 overall performance goal remains active.
+The documentation review checkpoint
+`checkpoint/performance-m4b2-reviewed-20261031` also records the subsequently
+confirmed CASSCF spectrum-discovery gap below; its software is unchanged.
 
 The client negotiates the catalog on the existing properties URL and retains
 complete-response compatibility with older backends. `PropertySession` owns one
@@ -422,9 +425,28 @@ payloads, especially CASSCF, still need measured reduction without silently
 dropping scientific detail. Then continue canonical caching/ownership, isolated
 file workers, browser workers/rendering and lazy code.
 
+Post-checkpoint payload inspection found an important pre-existing coverage gap:
+the real CASSCF fixture contains six `casscf.spectra` block objects, each with
+nested absorption/CD rows. The generic collector stops at arrays and describes
+the block list rather than discovering its nested transition tables; the shared
+spectral adapter consequently emits zero datasets for this fixture. Equality
+with old model outputs did not prove coverage of all parsed science. The next
+step must fix generic nested-block discovery/adaptation through the existing
+shared spectral engine, with source/root/spin/SOC identity and complete rows.
+Do not add a separate CASSCF spectrum renderer.
+
+The same inspection measured 3,843,099 bytes in the CASSCF section: spectra
+1,521,640; NEVPT2 1,044,649; Loewdin orbital compositions 372,611; relativistic
+data 316,289. These are JSON size profiles of saved data, not new parsing or
+calculations. Reports `m4b2-casscf-payload-profile.json` and
+`m4b2-casscf-adapter-gap.json` retain the bounded evidence externally. Address
+this missing adapter and unnecessary first-view transfer before treating the
+CASSCF workflow as improved.
+
 ## Next milestones
 
-4. Finish 4B3: connect the general explorer to the versioned table pages while
+4. Finish 4B3: first expose real nested CASSCF absorption/CD through the shared
+   spectral adapter; then connect the general explorer to versioned table pages,
    retaining global search/sort and complete exports, and reduce large first-
    activation transfers without dropping scientific detail. Verified 4B1/4B2
    supply the server protocol, catalog-first views and client ownership; 4A
