@@ -17,6 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence, TYPE_CHECKING
 
+from .source_index import SourceMarker
+
 if TYPE_CHECKING:
     from .modules.base import BaseModule
 
@@ -29,14 +31,19 @@ class ParserSectionPlugin:
 
         "Which module owns this logical output section?"
 
-    The parser only needs the section key, the module class, and whether the
-    section should always be included as part of the parser's core view.
-    Registration order is parse order.
+    The parser uses the section key, module class, core inclusion flag and
+    optional lexical markers. Markers share source-location work; the owning
+    module still interprets every event. Registration order is parse order.
     """
 
     key: str
     module_class: type["BaseModule"]
     always_include: bool = False
+    source_markers: tuple[SourceMarker, ...] = ()
+
+    def __post_init__(self) -> None:
+        # A caller-provided list cannot change the declarations of a live parse.
+        object.__setattr__(self, "source_markers", tuple(self.source_markers))
 
 
 @dataclass(frozen=True)

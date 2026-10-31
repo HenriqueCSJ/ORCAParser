@@ -22,6 +22,7 @@ from ..output.markdown_section_registry import TDDFT_MARKDOWN_SECTION_PLUGIN
 from ..parser_section_plugin import ParserSectionAlias, ParserSectionPlugin
 from ..plugin_bundle import PluginBundle, PluginMetadata
 from ..render_options import RenderOptions
+from ..source_index import SourceMarker
 from .base import BaseModule
 from .spectrum_parser import (
     SPECTRUM_TABLES,
@@ -121,6 +122,8 @@ class TDDFTModule(BaseModule):
         r"(?:GEOMETRY\s+OPTIMIZATION\s+CYCLE|OPTIMIZATION\s+CYCLE)\s+(\d+)",
         re.I,
     )
+    _GEOM_OPT_CYCLE_MARKER = SourceMarker("tddft:geometry_cycle", _GEOM_OPT_CYCLE_RE)
+    _SOURCE_MARKERS = (_GEOM_OPT_CYCLE_MARKER,)
     _FOLLOW_IROOT_RE = re.compile(r"Follow IRoot\s+\.+\s+(\S+)", re.I)
     _ROOT_FOLLOW_OVERLAP_RE = re.compile(
         r"Largest overlap:\s*(?:\.{3}\s*)?([-\d.eE+]+)",
@@ -163,6 +166,7 @@ class TDDFTModule(BaseModule):
     _SPECTRUM_TABLES = SPECTRUM_TABLES
 
     def parse(self, lines):
+        self.source_index_for(lines, self._SOURCE_MARKERS)
         data: Dict[str, Any] = {}
 
         input_blocks = self._parse_input_blocks(lines)
@@ -2266,6 +2270,11 @@ class TDDFTModule(BaseModule):
     def _nearest_geometry_optimization_cycle(
         self, lines: List[str], index: int
     ) -> Optional[int]:
+        source_index = self.source_index
+        if (source_index is not None and 0 <= index < len(lines)
+                and source_index.applies_to(lines) and source_index.supports(self._SOURCE_MARKERS)):
+            event = source_index.at_or_before(self._GEOM_OPT_CYCLE_MARKER.key, index)
+            return int(event.groups[0]) if event is not None else None
         for j in range(index, -1, -1):
             match = self._GEOM_OPT_CYCLE_RE.search(lines[j])
             if match:
@@ -2677,7 +2686,7 @@ PLUGIN_BUNDLES = (
             ),
         ),
         parser_sections=(
-            ParserSectionPlugin("tddft", TDDFTModule),
+            ParserSectionPlugin("tddft", TDDFTModule, source_markers=TDDFTModule._SOURCE_MARKERS),
         ),
         parser_aliases=(
             ParserSectionAlias(name="tddft", section_keys=("tddft",)),

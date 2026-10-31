@@ -742,6 +742,25 @@ modules through `self.context["plugin_options"]` and carried into parsed data
 as `data["plugin_options"]`, so future family/render hooks can use the same
 declarative option channel.
 
+Sections can also declare lexical markers through
+`ParserSectionPlugin(..., source_markers=(...))`. Import `SourceMarker` from
+`orca_parser.source_index`. A string pattern matches an entire stripped line;
+`ignore_case=True` uses lowercase equality. A compiled regular expression
+searches the original line and preserves its captured text. Namespace marker
+keys by plugin, for example `my_plugin:cycle`. Conflicting definitions for the
+same key are rejected; identical declarations share their events.
+
+The parser freezes the active declarations and builds one `SourceIndex` per
+parse. `BaseModule` receives it as `self.source_index`; standalone module
+callers can use `self.source_index_for(lines, markers)` to build an isolated
+index. `events(key)`, `first(key)`, `at_or_before(key, line)` and
+`count_through(key, line)` use zero-based, inclusive source positions. Check
+`applies_to(lines)` and `supports(markers)` before reusing an index with another
+buffer. Slices have independent coordinates. Source lines are read-only and
+must never be edited in place. Keep indexes out of the exported context/data.
+Indexes locate printed evidence; method, root, spin and stage interpretation
+remain the responsibility of the owning plugin.
+
 If the new data is authoritative final-step or stepwise history data, wire it
 into the normalized parse-time layers instead of teaching each writer how to
 guess it from raw payloads:

@@ -28,6 +28,7 @@ from ..output.markdown_section_registry import (
 from ..parser_section_plugin import ParserSectionAlias, ParserSectionPlugin
 from ..plugin_bundle import PluginBundle, PluginMetadata, PluginOption
 from ..render_options import RenderOptions
+from ..source_index import SourceIndex, SourceMarker
 from .base import BaseModule
 from .population import parse_population_sections
 from .spectrum_parser import parse_spectrum_table
@@ -179,12 +180,23 @@ def _to_int(value: str | None) -> Optional[int]:
         return None
 
 
-def _calculation_occurrence(lines: Sequence[str], index: int) -> int:
+_CALCULATION_MARKER = SourceMarker("casscf:calculation", "ORCA-CASSCF")
+_METHOD_MARKERS = {
+    "casscf": SourceMarker("casscf:method:casscf", "ORCA-CASSCF", ignore_case=True),
+    "nevpt2": SourceMarker("casscf:method:nevpt2", "NEVPT2 Results", ignore_case=True),
+    "qd_nevpt2": SourceMarker("casscf:method:qd_nevpt2", "QD-NEVPT2 Results", ignore_case=True),
+}
+_SOURCE_MARKERS = (_CALCULATION_MARKER, *_METHOD_MARKERS.values())
+
+
+def _calculation_occurrence(lines: Sequence[str], index: int, source_index: SourceIndex | None = None) -> int:
     """Return the zero-based CASSCF occurrence within this parser input."""
+    if index >= -1 and source_index is not None and source_index.applies_to(lines) and source_index.supports((_CALCULATION_MARKER,)):
+        return max(0, source_index.count_through(_CALCULATION_MARKER.key, index) - 1)
     return max(0, sum(line.strip() == "ORCA-CASSCF" for line in lines[:index + 1]) - 1)
 
 
-def _method_context(lines: Sequence[str], heading: str, index: int) -> Dict[str, Any]:
+def _method_context(lines: Sequence[str], heading: str, index: int, source_index: SourceIndex | None = None) -> Dict[str, Any]:
     """Scope a printed table to its preceding method-result occurrence."""
     if heading.upper().startswith("QD-NEVPT2"):
         stage, anchor = "qd_nevpt2", "qd-nevpt2 results"
@@ -193,7 +205,11 @@ def _method_context(lines: Sequence[str], heading: str, index: int) -> Dict[str,
     else:
         stage, anchor = "casscf", "orca-casscf"
     context: Dict[str, Any] = {"method_stage": stage}
-    count = sum(line.strip().lower() == anchor for line in lines[:index + 1])
+    marker = _METHOD_MARKERS[stage]
+    if index >= -1 and source_index is not None and source_index.applies_to(lines) and source_index.supports((marker,)):
+        count = source_index.count_through(marker.key, index)
+    else:
+        count = sum(line.strip().lower() == anchor for line in lines[:index + 1])
     if count:
         context["method_occurrence"] = count - 1
     return context
@@ -305,6 +321,7 @@ class CASSCFModule(BaseModule):
         """Return the full CASSCF/NEVPT2 payload when this output contains CASSCF data."""
         if not self._looks_like_casscf(lines):
             return None
+        self.source_index_for(lines, _SOURCE_MARKERS)
 
         data: Dict[str, Any] = {}
 
@@ -850,10 +867,10 @@ class CASSCFModule(BaseModule):
                 if current_block is not None:
                     blocks.append(current_block)
                 current_block = {
-                    **_method_context(lines, "CASSCF", line_index),
+                    **_method_context(lines, "CASSCF", line_index, self.source_index),
                     "block_index": int(block_match.group("block")),
                     "block_occurrence": len(blocks),
-                    "calculation_occurrence": _calculation_occurrence(lines, line_index),
+                    "calculation_occurrence": _calculation_occurrence(lines, line_index, self.source_index),
                     "source_line": line_index + 1,
                     "multiplicity": int(block_match.group("mult")),
                     "nroots": int(block_match.group("nroots")),
@@ -927,8 +944,8 @@ class CASSCFModule(BaseModule):
         start = _find_exact(lines, heading)
         if start == -1:
             return {}
-        occurrence = _calculation_occurrence(lines, start)
-        method_context = _method_context(lines, heading, start)
+        occurrence = _calculation_occurrence(lines, start, self.source_index)
+        method_context = _method_context(lines, heading, start, self.source_index)
         transitions: Dict[str, Any] = {"states": [], "source_line": start + 1, "calculation_occurrence": occurrence, **method_context}
         for line_index in range(start + 1, len(lines)):
             line = lines[line_index]
@@ -1465,7 +1482,7 @@ class CASSCFModule(BaseModule):
 
         states: List[Dict[str, Any]] = []
         current_mult: Optional[int] = None
-        calculation_occurrence = _calculation_occurrence(lines, start)
+        calculation_occurrence = _calculation_occurrence(lines, start, self.source_index)
         multiplicity_occurrence = -1
         current: Optional[Dict[str, Any]] = None
         current_hamiltonian: Optional[Dict[str, Any]] = None
@@ -1493,7 +1510,7 @@ class CASSCFModule(BaseModule):
                 if current is not None:
                     states.append(current)
                 current = {
-                    **_method_context(lines, "QD-NEVPT2 Results", index),
+                    **_method_context(lines, "QD-NEVPT2 Results", index, self.source_index),
                     "multiplicity": current_mult,
                     "root": int(root_match.group("root")),
                     "calculation_occurrence": calculation_occurrence,
@@ -1570,7 +1587,7 @@ class CASSCFModule(BaseModule):
 
         states: List[Dict[str, Any]] = []
         current: Optional[Dict[str, Any]] = None
-        occurrence = _calculation_occurrence(lines, start)
+        occurrence = _calculation_occurrence(lines, start, self.source_index)
         for line_index in range(start + 1, end):
             line = lines[line_index]
             root_match = _NEVPT_ROOT_RE.match(line)
@@ -1578,7 +1595,7 @@ class CASSCFModule(BaseModule):
                 if current is not None:
                     states.append(current)
                 current = {
-                    **_method_context(lines, start_heading, line_index),
+                    **_method_context(lines, start_heading, line_index, self.source_index),
                     "multiplicity": int(root_match.group("mult")),
                     "root": int(root_match.group("root")),
                     "calculation_occurrence": occurrence,
@@ -1638,8 +1655,8 @@ class CASSCFModule(BaseModule):
                 ediag_unit = "cm-1"
                 break
         rows: List[Dict[str, Any]] = []
-        occurrence = _calculation_occurrence(lines, start)
-        method_context = _method_context(lines, heading, start)
+        occurrence = _calculation_occurrence(lines, start, self.source_index)
+        method_context = _method_context(lines, heading, start, self.source_index)
         for line_index in range(start + 1, len(lines)):
             line = lines[line_index]
             if line.strip().startswith(("NEVPT2", "QD-NEVPT2", "ORCA-CASSCF")):
@@ -1676,8 +1693,8 @@ class CASSCFModule(BaseModule):
         if end == -1:
             end = len(lines)
         corrections: List[Dict[str, Any]] = []
-        occurrence = _calculation_occurrence(lines, start)
-        method_context = _method_context(lines, "NEVPT2 Results", start)
+        occurrence = _calculation_occurrence(lines, start, self.source_index)
+        method_context = _method_context(lines, "NEVPT2 Results", start, self.source_index)
         for line_index in range(start + 1, end):
             line = lines[line_index]
             if line.strip().startswith(("NEVPT2", "QD-NEVPT2", "ORCA-CASSCF")):
@@ -3795,7 +3812,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("casscf", CASSCFModule),
+        ParserSectionPlugin("casscf", CASSCFModule, source_markers=_SOURCE_MARKERS),
     ),
     parser_aliases=(
         ParserSectionAlias(

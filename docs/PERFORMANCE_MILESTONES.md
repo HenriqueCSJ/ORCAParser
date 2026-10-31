@@ -77,11 +77,57 @@ complete HTTP response through TestClient; the UI scenario uses a real headless
 browser. These are software benchmarks, not scientific validation or universal
 latency guarantees.
 
+## Milestone 2 — shared lexical source index
+
+Status: verified; separate milestone checkpoint follows milestone 1.
+
+Plugins declare optional immutable lexical markers. The parser freezes active
+plugins and builds one index per parse, reused by the CASSCF occurrence, density
+stage and TDDFT cycle lookups. Marker grammars retain the owning modules' exact
+case/boundary rules. Indexes never enter exported scientific context or global
+state. Standalone/sliced inputs receive an isolated index or conservative
+fallback; no within-file parallelism was introduced.
+
+Literal headers share dictionary lookups; identical regex declarations share
+events. Conservative ASCII case-folding acceleration retains original capture
+text, with the original regex for Unicode input and unsupported pattern forms.
+Queries use immutable tuples and binary search instead of repeated full scans.
+The standalone index-construction median fell from 1.266 to 0.451 s on the
+258,264-line TDDFT input (three samples, seven markers).
+
+Fresh-instance full-parse medians (three samples per case; exports disabled;
+OS caches and scheduling uncontrolled), compared with milestone 1:
+
+| Case | Before / after | Reduction |
+| --- | --- | --- |
+| RDB TDDFT | 22.792 / 19.720 s | 13.5% |
+| Neutral HHol CASSCF | 33.351 / 25.977 s | 22.1% |
+| F3CNO OPT | 0.337 / 0.270 s | 19.9% |
+| F3CNO frequencies | 6.117 / 5.550 s | 9.3% |
+| F3CNO scan | 19.374 / 9.329 s | 51.8% |
+
+Complete canonical data matched the prior version in every case and repetition.
+The benchmark includes index construction. Reports: `parser-m2-final.json`,
+`parser-m2-supplement.json`, `m2-comparison-all.json`, and index microbenchmarks
+in the external performance directory.
+
+Verification completed:
+
+- 63 focused tests passed, including exact legacy helper equivalence, marker
+  conflicts, frozen declarations, source/slice coordinates, Unicode/capture
+  behavior and barrier-forced isolation between simultaneous parser instances.
+- Full regression suite: 659 passed, one optional skip (1046.96 s). The suite
+  includes actual-file fixtures, parser/plugin discovery, normalized histories,
+  exports, field generation and Workbench service/race checks.
+- Fourteen read-only D: outputs: 2354 printed-value/identity checks passed,
+  including 200 matched NEVPT2 roots. Thirteen completed files parsed; one
+  incomplete file was correctly rejected. Report: `m2-real-validation.json`.
+- Tracked-diff whitespace check passed. Broad correctness checks ran together;
+  their durations are not performance measurements. Repeated performance
+  samples ran separately, before those checks.
+
 ## Next milestones
 
-2. One plugin-extensible source/header/context index. Migrate the measured
-   CASSCF occurrence, density-stage and TDDFT cycle lookups; preserve exact
-   previous semantics and provide conservative fallback for direct module users.
 3. Optimize MO numeric tokenization/precision tracking with complete-data and
    malformed/fixed-width/overflow/underflow regression coverage.
 4. Scoped result/table transport, inexpensive capability/navigation queries and

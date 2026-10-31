@@ -34,6 +34,7 @@ from .parser_section_registry import (
     resolve_requested_parser_sections,
 )
 from .render_options import RENDER_OPTION_UNSET
+from .source_index import SourceIndex
 
 # Discover explicit plugin bundles before freezing compatibility snapshots so
 # newly dropped-in modules participate in normal parser flows automatically.
@@ -299,6 +300,10 @@ class ORCAParser:
         self._build_context()
 
         active = _resolve_sections(sections)  # None → run all
+        plugins = tuple(iter_active_parser_section_plugins(active))
+        source_index = SourceIndex(self._lines, (
+            marker for plugin in plugins for marker in getattr(plugin, "source_markers", ())
+        ))
 
         results: Dict[str, Any] = {
             "source_file": str(self.filepath),
@@ -307,9 +312,12 @@ class ORCAParser:
             results["plugin_options"] = dict(self.plugin_options)
         results["context"] = dict(self.context)
 
-        for plugin in iter_active_parser_section_plugins(active):
+        for plugin in plugins:
             try:
                 mod = plugin.module_class(self.context)
+                bind_index = getattr(mod, "bind_source_index", None)
+                if callable(bind_index):
+                    bind_index(source_index)
                 result = mod.parse(self._lines)
                 if result is not None:
                     results[plugin.key] = result
