@@ -24,6 +24,7 @@ _INDEX_ROW = re.compile(r"^\s*\d+(?:\s+\d+)*\s*$")
 _AO = re.compile(r"^\s*(?P<atom>\d+)\s*(?P<symbol>[A-Z][a-z]?)\s+(?P<label>\S+)(?:\s+(?P<values>.*))?$")
 _REAL = r"[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][+-]?\d+)?"
 _TOKEN = re.compile(_REAL + r"|\*+")
+_SPACED_ROW = re.compile(r"\s*(?:" + _REAL + r"|\*+)(?:\s+(?:" + _REAL + r"|\*+))*\s*")
 _SEPARATOR = re.compile(r"^[\s*=_-]+$")
 _SPIN = re.compile(r"^(?:(?:SPIN[ -]*)?(UP|DOWN|ALPHA|BETA)(?:[ -]*SPIN)?(?:\s+ORBITALS?)?|SPIN\s+(ALPHA|BETA))(?:\s*:)?$", re.IGNORECASE)
 _LABEL = re.compile(r"^\d+[spdfghiklmno](?:[a-zA-Z0-9+_()\-]*)$")
@@ -50,10 +51,10 @@ def _new_precision() -> dict[str, set]:
 
 
 def _record_precision(precision: dict[str, set], token: str) -> None:
-    mantissa, *exponent = re.split("[eEdD]", token)
+    mantissa, separator, exponent = token.lower().replace("d", "e").partition("e")
     precision["decimal_places"].add(len(mantissa.partition(".")[2]))
-    precision["notation"].add("scientific" if exponent else "fixed")
-    precision["exponents"].add(int(exponent[0]) if exponent else 0)
+    precision["notation"].add("scientific" if separator else "fixed")
+    precision["exponents"].add(int(exponent) if separator else 0)
 
 
 def _finish_precision(precision: dict[str, set]) -> dict[str, Any]:
@@ -83,20 +84,25 @@ def _fixed_width_tokens(text: str, expected: int, spans: list[tuple[int, int]] |
 def _numeric_values(text: str, expected: int, line: int, quantity: str, precision: dict[str, set],
                     diagnostics: list[dict], *, centers: list[float] | None = None, offset: int = 0,
                     column_spans: list[tuple[int, int]] | None = None) -> list[float | None]:
-    matches = list(_TOKEN.finditer(text))
+    # Common rows are fully validated before split() discards their positions.
+    # Exceptional/touching/missing-column rows retain the positional parser.
+    tokens = text.split() if _SPACED_ROW.fullmatch(text) else None
+    matches = []
     malformed = False
-    previous = 0
-    for index, match in enumerate(matches):
-        gap = text[previous:match.start()]
-        if gap.strip() or (index and not gap and not match.group().startswith(("+", "-"))):
-            malformed = True
-        previous = match.end()
-    malformed = malformed or bool(text[previous:].strip())
-    tokens = [match.group() for match in matches]
-    if malformed or len(tokens) != expected:
-        fixed_tokens = _fixed_width_tokens(text, expected, column_spans, offset)
-        if fixed_tokens is not None:
-            tokens, malformed = fixed_tokens, False
+    if tokens is None or len(tokens) != expected:
+        matches = list(_TOKEN.finditer(text))
+        previous = 0
+        for index, match in enumerate(matches):
+            gap = text[previous:match.start()]
+            if gap.strip() or (index and not gap and not match.group().startswith(("+", "-"))):
+                malformed = True
+            previous = match.end()
+        malformed = malformed or bool(text[previous:].strip())
+        tokens = [match.group() for match in matches]
+        if malformed or len(tokens) != expected:
+            fixed_tokens = _fixed_width_tokens(text, expected, column_spans, offset)
+            if fixed_tokens is not None:
+                tokens, malformed = fixed_tokens, False
     if malformed:
         complex_value = bool(re.search(r"\d\s*[ijIJ]\b|\([^)]*,[^)]*\)", text))
         diagnostics.append(_diagnostic("unsupported_complex_coefficients" if complex_value else "malformed_numeric_row",
@@ -110,7 +116,7 @@ def _numeric_values(text: str, expected: int, line: int, quantity: str, precisio
             diagnostics.append(_diagnostic("printed_overflow", f"{quantity} contains an overflow/unavailable marker.", line, raw=text))
             continue
         value = float(token.replace("D", "E").replace("d", "e"))
-        underflow = value == 0 and any(character in "123456789" for character in re.split("[eEdD]", token)[0])
+        underflow = value == 0 and any(character in "123456789" for character in token.lower().replace("d", "e").partition("e")[0])
         if not math.isfinite(value) or underflow:
             values.append(None)
             diagnostics.append(_diagnostic("unrepresentable_value" if underflow else "nonfinite_value", f"{quantity} contains a value outside finite float64 representation.", line, raw=text))

@@ -68,6 +68,17 @@ def main():
             errors = [key for key in result.data if key.endswith("_parse_error")]
             if result.status != "parsed" or errors:
                 raise RuntimeError(f"Parser regression: {result.error or errors}")
+            if repeat == 0:
+                # Reuse parser metadata to make retained heavy sections inspectable.
+                row["mo_blocks"] = [
+                    {"id": block.get("id"), "status": block.get("status"),
+                     "channels": [{"spin": channel.get("spin"), "shape": channel.get("shape"),
+                         "status": channel.get("status"),
+                         "missing_coefficient_count": channel.get("missing_coefficient_count"),
+                         "printed_precision": channel.get("printed_precision")}
+                         for channel in block.get("channels", [])]}
+                    for block in (result.data.get("molecular_orbitals") or {}).get("blocks", [])
+                ]
             canonical = json.dumps(result.data, sort_keys=True, default=str, separators=(",", ":")).encode()
             fingerprint = hashlib.sha256(canonical).hexdigest()
             if expected is not None and fingerprint != expected:

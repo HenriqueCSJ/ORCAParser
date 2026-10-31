@@ -126,10 +126,61 @@ Verification completed:
   their durations are not performance measurements. Repeated performance
   samples ran separately, before those checks.
 
+## Milestone 3 — MO numeric rows
+
+Status: verified; separate milestone checkpoint follows milestone 2.
+
+Common whitespace-separated rows are fully validated before splitting. Rows
+with touching values, malformed text or missing columns still use the original
+positional parser and independently printed fixed-width bounds. Printed
+precision and underflow checks use string partition instead of repeated regex
+splitting. Overflow, finite-value checks, signed zero, source/MO/AO identity and
+all diagnostics are preserved. No shared mutable parsing cache or concurrency
+was introduced.
+
+The first candidate-only timings could not establish a full-file improvement
+against older measurements. Fresh controls therefore alternated checkpoint and
+candidate order over three rounds, each in a new process. Five real inputs per
+process, exports disabled, lightweight inclusive timers, OS caches/scheduling
+uncontrolled. Complete canonical data matched in all 30 version/case samples.
+
+| Case | Full parse before / after | MO stage before / after |
+| --- | --- | --- |
+| RDB TDDFT | 17.865 / 15.790 s (11.6% lower) | 6.246 / 4.161 s (33.4% lower) |
+| Neutral HHol CASSCF | 25.006 / 22.666 s (9.4% lower) | 7.143 / 4.901 s (31.4% lower) |
+| F3CNO OPT | 0.333 / 0.269 s | 0.020 / 0.020 s |
+| F3CNO frequencies | 5.168 / 5.217 s | 0.401 / 0.299 s |
+| F3CNO scan | 8.701 / 8.707 s | 0.700 / 0.723 s |
+
+The F3CNO controls contain no MO print blocks and do not execute the changed
+numeric path. Their differences illustrate variation outside that path and are
+not claimed causal speedups. Frequency and scan full-parse medians are
+approximately flat relative to their sample variation. Reports:
+`m3-paired-*-m[23].json`, `m3-paired-comparison.json`; the
+external driver alternates the existing `tools/benchmark_parser.py` against the
+two source roots. Earlier candidate-only samples remain in `parser-m3.json`.
+
+Verification completed:
+
+- 233 focused parser, printed-wavefunction source, analytical field and field-API
+  tests passed, including three actual parser-to-field tests for ordinary/D/E
+  notation and negative orbital phase. A truncated initial test fixture was
+  correctly rejected; the fixture now includes a printed section terminator.
+- 3039 seeded malformed/numeric/missing/fixed-width rows matched checkpoint
+  values, printed precision and diagnostics exactly against the actual checkout.
+- The 135 MB unrestricted AsC output also retained identical complete canonical
+  data. Both 1943-by-1943 spin matrices remain complete with zero missing
+  coefficients (7,550,498 values), including the previously problematic touching
+  fixed-width cells. One verification run per version took 138.756 / 113.375 s;
+  these are individual samples, not repeated benchmark medians. Reports:
+  `m3-asc-before.json`, `m3-asc-after.json`, `m3-asc-comparison.json`.
+- The benchmark report now projects the parser's existing MO status, shapes,
+  missing counts and precision without traversing or transferring its matrices.
+- Whitespace check passed. The broad 659-pass/one-skip suite belongs to milestone
+  2; milestone 3 reran the 233 relevant tests and complete real-data comparisons.
+
 ## Next milestones
 
-3. Optimize MO numeric tokenization/precision tracking with complete-data and
-   malformed/fixed-width/overflow/underflow regression coverage.
 4. Scoped result/table transport, inexpensive capability/navigation queries and
    shared derived-model reuse. Profile the browser on large real payloads.
 5. Bounded, versioned canonical result cache, source-change validation,

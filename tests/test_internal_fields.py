@@ -382,3 +382,25 @@ def test_inconsistent_high_spin_contract_is_rejected(damage):
     if damage == "missing_count": source["reported_beta_electrons"] = None
     with pytest.raises(FieldError, match="high-spin"):
         prepare_wavefunction(data, "mo-1")
+
+
+@pytest.mark.parametrize("coefficient", ["1.000000", "1.000000D+00", "-1.000000E+00"])
+def test_printed_mo_numeric_rows_feed_the_shared_field_engine(coefficient):
+    from orca_parser.modules.molecular_orbitals import MolecularOrbitalsModule
+
+    data = wavefunction()
+    parsed = MolecularOrbitalsModule({}).parse([
+        "MOLECULAR ORBITALS (RHF)", "0", "-0.500000", "2.000000",
+        "--------", "0He 1s " + coefficient, "", "MULLIKEN POPULATION ANALYSIS"])
+    assert parsed is not None
+    data["molecular_orbitals"] = parsed
+    assert parsed["blocks"][0]["status"] == "complete"
+    block_id = parsed["blocks"][0]["id"]
+    data["wavefunction_sources"]["sources"][0]["mo_block_id"] = block_id
+    prepared = prepare_wavefunction(data, block_id)
+    points = [[0., 0., 0.], [0., 0., 1.]]
+    phase = -1 if coefficient.startswith("-") else 1
+    amplitude = phase * (2 / math.pi) ** .75 * np.exp(-np.array([0., 1.]))
+    np.testing.assert_allclose(prepared.evaluate_points(points, "orbital", channel="restricted", orbital_index=0), amplitude)
+    np.testing.assert_allclose(prepared.evaluate_points(points, "electron-density"), 2 * amplitude**2)
+    assert prepared.validation["integrated_electrons_analytic"] == pytest.approx(2.)
