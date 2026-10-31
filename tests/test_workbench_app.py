@@ -9,6 +9,19 @@ from orca_workbench import app
 from orca_workbench.service import ExportOptions, WorkbenchResult
 
 
+def test_desktop_preview_reuses_prepared_provenance(monkeypatch, tmp_path):
+    item = WorkbenchResult(path=tmp_path / "fixture.out", status="parsed", provenance_text="Prepared source details")
+    previews = []
+    host = SimpleNamespace(tree=SimpleNamespace(selection=lambda: ["item"]), item_by_key={"key": "item"},
+        results={"key": item}, _format_outputs=lambda result: "outputs", _set_preview_text=lambda *values: previews.append(values))
+    def forbidden(data):
+        raise AssertionError("Prepared provenance was recalculated")
+    monkeypatch.setattr(app, "build_provenance_text", forbidden)
+    for _ in range(2):
+        app.OrcaWorkbenchApp._on_tree_select(host, None)
+    assert [preview[1] for preview in previews] == ["Prepared source details"] * 2
+
+
 def test_desktop_batch_continues_after_unexpected_job_error(monkeypatch, tmp_path):
     paths = [tmp_path / "a" / "job.out", tmp_path / "b" / "job.out"]
     stems = []

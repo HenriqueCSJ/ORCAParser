@@ -430,7 +430,7 @@ class OrcaWorkbenchApp:
             return
 
         summary = result.summary.as_text() if result.summary else "No summary available."
-        provenance = build_provenance_text(result.data)
+        provenance = result.provenance_text if result.provenance_text is not None else build_provenance_text(result.data)
         snapshots = preview_json_views(result.data)
         outputs = self._format_outputs(result)
         self._set_preview_text(summary, provenance, snapshots, outputs)

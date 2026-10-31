@@ -17,7 +17,7 @@ async function waitUntil(predicate, message) {
   }
 }
 
-async function fixture(browser, url, { delayedJob, failDelayed = false, polling = false, opening = false, clock = false } = {}) {
+async function fixture(browser, url, { delayedJob, delayedKind = "properties", failDelayed = false, polling = false, opening = false, clock = false } = {}) {
   const context = await browser.newContext();
   const page = await context.newPage();
   const errors = [];
@@ -55,15 +55,15 @@ async function fixture(browser, url, { delayedJob, failDelayed = false, polling 
       const match = pathname.match(/^\/api\/jobs\/(a|b)\/(properties|provenance|snapshots)$/);
       assert.ok(match, `Unexpected API request: ${pathname}`);
       const [, id, kind] = match;
-      if (kind === "properties") {
-        requests[id] += 1;
-        if (id === delayedJob) {
-          await gate.promise;
-          if (state.failDetails) {
-            await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "fixture details failure" }) });
-            return;
-          }
+      if (kind === "properties") requests[id] += 1;
+      if (id === delayedJob && kind === delayedKind) {
+        await gate.promise;
+        if (state.failDetails) {
+          await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "fixture details failure" }) });
+          return;
         }
+      }
+      if (kind === "properties") {
         body = { property_keys: [`fixture_${id}`], properties: { [`fixture_${id}`]: { value: id } } };
       } else if (kind === "provenance") body = { text: `fixture ${id}`, warnings: [] };
       else body = { snapshots: { fixture: id } };
@@ -91,6 +91,42 @@ async function flushRender(page) {
 }
 
 async function run(browser, url) {
+  for (const failDelayed of [false, true]) {
+    const test = await fixture(browser, url, { delayedJob: "a", delayedKind: "provenance", failDelayed });
+    try {
+      await openInspector(test.page);
+      await test.page.locator('.property-toggle-list button[title="fixture_a"]').waitFor();
+      assert.equal(await test.page.locator(".opening-progress").count(), 0, "Supporting data cannot gate scientific results");
+      await test.page.getByRole("button", { name: "Close inspector", exact: true }).click();
+      await selectJob(test.page, "b");
+      await openInspector(test.page);
+      await test.page.locator('.property-toggle-list button[title="fixture_b"]').waitFor();
+      test.gate.resolve();
+      await waitUntil(() => test.aborted.includes("/api/jobs/a/provenance"), "Old supporting request was not aborted");
+      await flushRender(test.page);
+      assert.equal(await test.page.getByRole("button", { name: "Retry supporting details", exact: true }).count(), 0);
+      assert.equal(await test.page.locator('.property-toggle-list button[title="fixture_b"]').count(), 1);
+      assert.deepEqual(test.errors, []);
+    } finally { test.gate.resolve(); await test.context.close(); }
+  }
+  const supportingFailure = await fixture(browser, url, { delayedJob: "a", delayedKind: "provenance", failDelayed: true });
+  try {
+    const { page, gate, requests, state } = supportingFailure;
+    await openInspector(page);
+    await page.locator('.property-toggle-list button[title="fixture_a"]').waitFor();
+    gate.resolve();
+    const retry = page.getByRole("button", { name: "Retry supporting details", exact: true });
+    await retry.waitFor();
+    assert.equal(await page.locator(".opening-progress").count(), 0);
+    await page.getByRole("button", { name: "Close inspector", exact: true }).click();
+    state.failDetails = false;
+    await retry.click();
+    await retry.waitFor({ state: "detached" });
+    assert.equal(requests.a, 1, "Supporting retry must not refetch the large properties payload");
+    await openInspector(page);
+    assert.equal(await page.locator('.property-toggle-list button[title="fixture_a"]').count(), 1);
+    assert.deepEqual(supportingFailure.errors, []);
+  } finally { supportingFailure.gate.resolve(); await supportingFailure.context.close(); }
   for (const failDelayed of [false, true]) {
     const test = await fixture(browser, url, { delayedJob: "a", failDelayed });
     try {
@@ -213,7 +249,7 @@ async function main() {
     const port = server.httpServer.address().port;
     browser = await chromium.launch({ channel: process.env.WORKBENCH_BROWSER_CHANNEL || "msedge", headless: true });
     await run(browser, `http://127.0.0.1:${port}/`);
-    console.log("PASS: stale success/error suppression, detail retry, stable selection, parsing progress, elapsed time, Home continuity, reconnect, and results loading.");
+    console.log("PASS: nonblocking supporting data and independent retry; stale primary/supporting success/error suppression; progress, timeout, selection, Home and reconnect.");
   } finally {
     if (browser) await browser.close();
     await server.close();

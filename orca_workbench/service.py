@@ -174,6 +174,7 @@ class WorkbenchResult:
     output_paths: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     error: str = ""
+    provenance_text: str | None = None
 
 
 def discover_orca_outputs(paths: Iterable[str | Path]) -> list[Path]:
@@ -324,7 +325,8 @@ def parse_orca_file(
             error=str(exc),
         )
 
-    warnings = collect_warnings(data)
+    parsed_warnings = collect_warnings(data)
+    warnings = list(parsed_warnings)
     output_paths: list[Path] = []
     if export_options is not None:
         if any((export_options.write_json, export_options.write_csv,
@@ -342,6 +344,7 @@ def parse_orca_file(
         data=data,
         output_paths=output_paths,
         warnings=warnings,
+        provenance_text=build_provenance_text(data, warnings=parsed_warnings),
     )
 
 
@@ -521,7 +524,7 @@ def build_workbench_summary(
     )
 
 
-def build_provenance_text(data: Mapping[str, Any]) -> str:
+def build_provenance_text(data: Mapping[str, Any], *, warnings: Iterable[str] | None = None) -> str:
     """Return a provenance-focused plain text view for the GUI.
 
     The view highlights source file, job/final snapshot selection,
@@ -583,7 +586,7 @@ def build_provenance_text(data: Mapping[str, Any]) -> str:
             for key, value in summary.items():
                 lines.append(f"  {key}: {value}")
 
-    warnings = collect_warnings(data)
+    warnings = collect_warnings(data) if warnings is None else list(warnings)
     if warnings:
         lines.append("\nWarnings and parser notes")
         for warning in warnings:
@@ -591,9 +594,8 @@ def build_provenance_text(data: Mapping[str, Any]) -> str:
     return "\n".join(lines) if lines else "No provenance data available."
 
 
-def preview_json_views(data: Mapping[str, Any]) -> str:
-    """Return a compact JSON preview of the normalized parser views."""
-
+def snapshot_view_objects(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Project normalized JSON-compatible views without serializing them twice."""
     preview = {
         key: data.get(key)
         for key in ("job_snapshot", "final_snapshot", "job_series")
@@ -601,7 +603,12 @@ def preview_json_views(data: Mapping[str, Any]) -> str:
     }
     if not preview:
         preview = {"available_top_level_keys": sorted(data.keys())}
-    return json.dumps(preview, indent=2, default=str)
+    return preview
+
+
+def preview_json_views(data: Mapping[str, Any]) -> str:
+    """Return the textual preview used by the desktop fallback and external callers."""
+    return json.dumps(snapshot_view_objects(data), indent=2, default=str)
 
 
 def collect_warnings(data: Mapping[str, Any], *, limit: int = 80) -> list[str]:

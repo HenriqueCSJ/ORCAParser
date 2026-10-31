@@ -1,0 +1,100 @@
+# Performance milestones
+
+The user authorized implementation on 31 October 2026, one tested and benchmarked
+milestone at a time. Each milestone gets a separate local checkpoint. Source
+outputs on D: remain read only; no electronic-structure jobs are launched.
+
+## Recovery baseline
+
+- Branch: `performance/milestones-20261031`.
+- Baseline commit: `abf570d286c57bb96159758fb441ec45dd2156ae`.
+- Tag: `checkpoint/performance-before-20261031`.
+- The baseline preserves the previously mixed checkout, including synchronization
+  copies. Nine pre-existing extra EOF blank lines were retained deliberately.
+- Existing compiled frontend backup and private benchmark records:
+  `D:\Codex_Work\ORCAParser2\performance-20261031`.
+
+## Milestone 1 — supporting result views
+
+Status: verified; separate milestone checkpoint follows the recovery baseline.
+
+The service records provenance using the parser warnings already collected.
+The web server prepares supporting views once per published result, with one
+per-job build lock and a short metadata lock for publication. Replacement of a
+result invalidates its cache; an old in-flight build cannot publish after a
+replacement. Snapshot projection no longer makes an indented JSON string only
+to parse it again for the HTTP response. The desktop fallback also reuses the
+prepared provenance string.
+
+The web UI loads scientific properties independently of supporting information.
+Supporting retries do not refetch properties. Separate cancellation and error
+ownership prevent a late supporting response/error from changing another job.
+
+Real-output HTTP request medians (seven full TestClient responses per endpoint;
+OS caches uncontrolled; exports disabled):
+
+| Case | Provenance before / after | Snapshots before / after |
+| --- | --- | --- |
+| TDDFT, 18 MiB | 1759.01 / 2.51 ms | 20.03 / 7.02 ms |
+| CASSCF, 19 MiB | 1491.87 / 3.26 ms | 24.36 / 8.91 ms |
+
+Each case's complete canonical parser data and the JSON payloads of provenance,
+snapshots and properties matched the baseline. Seven request-time warning-tree
+walks became zero. This milestone does not reduce the properties payload size.
+
+A separate end-to-end browser scenario imposes a 1000 ms provenance response
+and supplies a small synthetic scientific payload. Five independent contexts:
+median click-to-visible-data 1706.95 -> 403.45 ms; maxima 1721.68 -> 479.28 ms.
+This is a controlled loading test, not a claim that every scientific instrument
+now opens in 403 ms. Browser rendering on large real data remains to be profiled.
+
+Repeated fresh-instance full-parse controls (three samples per case) produced
+medians of 27.86 -> 22.79 s for TDDFT and 38.12 -> 33.35 s for CASSCF. Canonical
+data matched in every repetition and across versions. No parser algorithm was
+changed in this milestone, so these timing differences are not claimed as a
+causal parsing speedup. The new provenance preparation itself took a median
+0.052 ms in both cases. No full-parse regression appeared in these controls;
+OS/hardware cache and scheduling remain uncontrolled.
+
+Verification completed:
+
+- 42 backend/service/progress/result-view/desktop tests passed. Forced-overlap
+  requests build once; replacement during preparation discards old views; view
+  errors can retry; failed jobs cannot reuse a previous successful view.
+- Browser loading regressions passed: scientific data does not wait for delayed
+  supporting information; supporting retry does not refetch properties; stale
+  successes/failures, selection, progress, timeout and reconnect remain guarded.
+- Scientist workflow passed: complete/filtered exports, TDDFT state identity,
+  CASSCF root/pass selection, density-source status and desktop/mobile viewport.
+- TypeScript and production build passed, with the existing bundle-size warning.
+- Tracked-diff whitespace check passed.
+
+Reproduce using `tools/benchmark_workbench_details.py`,
+`tools/benchmark_parser.py` and
+`orca_workbench/web/tests/workbench-loading-benchmark.cjs` against both source
+roots. Input lists and raw reports stay outside Git. Request medians include the
+complete HTTP response through TestClient; the UI scenario uses a real headless
+browser. These are software benchmarks, not scientific validation or universal
+latency guarantees.
+
+## Next milestones
+
+2. One plugin-extensible source/header/context index. Migrate the measured
+   CASSCF occurrence, density-stage and TDDFT cycle lookups; preserve exact
+   previous semantics and provide conservative fallback for direct module users.
+3. Optimize MO numeric tokenization/precision tracking with complete-data and
+   malformed/fixed-width/overflow/underflow regression coverage.
+4. Scoped result/table transport, inexpensive capability/navigation queries and
+   shared derived-model reuse. Profile the browser on large real payloads.
+5. Bounded, versioned canonical result cache, source-change validation,
+   deduplicated in-flight requests, explicit ownership and session recovery.
+6. Isolated, memory-budgeted workers across independent files. Keep plugins
+   sharing mutable context sequential until dependencies/inputs are explicit.
+7. Shared worker services for costly browser analysis/search/sort, virtualized
+   rendering and retained/paused scene resources, guided by measured traces.
+8. Lazy specialist/plugin code and version-aware static asset caching.
+
+Preserve scientific data, source/block/root/spin/atom identity, units, precision,
+complete exports and existing output reservations at every stage. Test source
+mutation, duplicate opens, A/B/A selections, cancellation/completion, worker
+failure and concurrent publication as the relevant mechanisms are introduced.

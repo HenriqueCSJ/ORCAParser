@@ -41,7 +41,7 @@ from .service import (
     default_plugin_options,
     discover_orca_outputs,
     parse_orca_file,
-    preview_json_views,
+    snapshot_view_objects,
     write_comparison_report,
 )
 
@@ -149,6 +149,9 @@ class StoredJob:
     def __init__(self, job_id: str, batch_id: str, path: Path):
         self._lock = threading.RLock()
         self.id = job_id
+        self._view_lock = threading.Lock()
+        self._views_result: WorkbenchResult | None = None
+        self._views: tuple[dict[str, Any], dict[str, Any]] | None = None
         self.batch_id = batch_id
         self.path = path
         self.status = "queued"
@@ -179,10 +182,37 @@ class StoredJob:
 
         with self._lock:
             self.result = result
+            self._views_result = None
+            self._views = None
             self.status = result.status
             self.finished_at = monotonic()
             self.progress_stage = "finished" if result.status == "parsed" else "failed"
             self.progress_message = "Ready to explore" if result.status == "parsed" else "Could not open output"
+
+    def supporting_views(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Build once per published result; never publish a stale concurrent build.
+
+        The per-job build lock deduplicates callers. Metadata/progress stays
+        available while a view is prepared, and replacing a result invalidates
+        its views by object identity. Published parser results are read-only.
+        """
+        with self._view_lock:
+            while True:
+                with self._lock:
+                    result = self.result
+                    if result is None or result.status != "parsed":
+                        return ({"text": result.error if result else "Job has not finished.", "warnings": []}, {"snapshots": {}})
+                    if self._views_result is result and self._views is not None:
+                        return self._views
+                text = getattr(result, "provenance_text", None)
+                views = (
+                    {"text": text if text is not None else build_provenance_text(result.data), "warnings": list(result.warnings)},
+                    {"snapshots": snapshot_view_objects(result.data)},
+                )
+                with self._lock:
+                    if self.result is result:
+                        self._views_result, self._views = result, views
+                        return views
 
 
 class StoredBatch:
@@ -434,19 +464,12 @@ def create_app() -> FastAPI:
     @app.get("/api/jobs/{job_id}/provenance")
     def get_job_provenance(job_id: str) -> dict[str, Any]:
         job = _get_existing_job(app, job_id)
-        if not job.result or job.result.status != "parsed":
-            return {"text": job.result.error if job.result else "Job has not finished.", "warnings": []}
-        return {
-            "text": build_provenance_text(job.result.data),
-            "warnings": job.result.warnings,
-        }
+        return job.supporting_views()[0]
 
     @app.get("/api/jobs/{job_id}/snapshots")
     def get_job_snapshots(job_id: str) -> dict[str, Any]:
         job = _get_existing_job(app, job_id)
-        if not job.result or job.result.status != "parsed":
-            return {"snapshots": {}}
-        return {"snapshots": _json_preview_to_object(preview_json_views(job.result.data))}
+        return job.supporting_views()[1]
 
     @app.get("/api/jobs/{job_id}/properties")
     def get_job_properties(job_id: str) -> dict[str, Any]:

@@ -545,10 +545,13 @@ function App() {
   const [selectedJobId, setSelectedJobId] = useState("");
   const [jobDetails, setJobDetails] = useState<{
     jobId: string;
-    provenance: ProvenanceResponse;
-    snapshots: SnapshotResponse;
     properties: PropertiesResponse;
   } | null>(null);
+  const [supportingDetails, setSupportingDetails] = useState<{
+    jobId: string; provenance: ProvenanceResponse; snapshots: SnapshotResponse;
+  } | null>(null);
+  const [supportingError, setSupportingError] = useState<{ jobId: string; message: string } | null>(null);
+  const [supportingRetry, setSupportingRetry] = useState(0);
   const [selectedPropertyKeys, setSelectedProperties] = useState<string[]>([]);
   const [focusedPropertyKey, setFocusedProperty] = useState("");
   const [activeView, setActiveView] = useState<WorkspaceView>("overview");
@@ -630,8 +633,9 @@ function App() {
 
   // Hide a previous job's details in the same render that selects a new job.
   const detailsMatchSelection = selectedJob?.status === "parsed" && jobDetails?.jobId === selectedJob.id;
-  const provenance = detailsMatchSelection ? jobDetails.provenance : null;
-  const snapshots = detailsMatchSelection ? jobDetails.snapshots : null;
+  const supportingMatchSelection = selectedJob?.status === "parsed" && supportingDetails?.jobId === selectedJob.id;
+  const provenance = supportingMatchSelection ? supportingDetails.provenance : null;
+  const snapshots = supportingMatchSelection ? supportingDetails.snapshots : null;
   const properties = detailsMatchSelection ? jobDetails.properties : null;
   const selectedProperties = detailsMatchSelection ? selectedPropertyKeys : [];
   const focusedProperty = detailsMatchSelection ? focusedPropertyKey : "";
@@ -654,15 +658,11 @@ function App() {
     const timeout = window.setTimeout(() => controller.abort(), 120000);
     async function loadJobDetails(jobId: string) {
       try {
-        const [prov, snap, props] = await Promise.all([
-          getProvenance(jobId, controller.signal),
-          getSnapshots(jobId, controller.signal),
-          getProperties(jobId, controller.signal)
-        ]);
+        const props = await getProperties(jobId, controller.signal);
         if (cancelled) {
           return;
         }
-        setJobDetails({ jobId, provenance: prov, snapshots: snap, properties: props });
+        setJobDetails({ jobId, properties: props });
         setSelectedProperties(props.property_keys);
         setFocusedProperty(props.property_keys[0] ?? "");
       } catch (error) {
@@ -679,6 +679,29 @@ function App() {
     void loadJobDetails(detailJobId);
     return () => { cancelled = true; window.clearTimeout(timeout); controller.abort(); };
   }, [detailJobId, detailJobStatus, detailRetry]);
+
+  // Supporting information never gates the scientific workspace. Its requests
+  // have independent cancellation/retry ownership, including stale failures.
+  useEffect(() => {
+    let cancelled = false;
+    setSupportingDetails(null);
+    setSupportingError(null);
+    if (!detailJobId || detailJobStatus !== "parsed") return;
+    const jobId = detailJobId;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 120000);
+    void Promise.all([getProvenance(jobId, controller.signal), getSnapshots(jobId, controller.signal)])
+      .then(([provenance, snapshots]) => {
+        if (!cancelled) setSupportingDetails({ jobId, provenance, snapshots });
+      })
+      .catch(error => {
+        if (!cancelled) setSupportingError({ jobId, message: controller.signal.aborted
+          ? "Supporting details timed out." : error instanceof Error ? error.message : String(error) });
+        controller.abort();
+      })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { cancelled = true; window.clearTimeout(timeout); controller.abort(); };
+  }, [detailJobId, detailJobStatus, supportingRetry]);
 
   useEffect(() => {
     if (!properties) {
@@ -913,6 +936,10 @@ function App() {
         connectionLost={pollErrorBatchId === batch?.id}
       />
       {message && <div className="message-bar" role="status">{message}</div>}
+      {supportingError && supportingError.jobId === detailJobId && <div className="message-bar" role="status">
+        Supporting details could not be loaded: {supportingError.message}{" "}
+        <button type="button" onClick={() => setSupportingRetry(attempt => attempt + 1)}>Retry supporting details</button>
+      </div>}
 
       {homeOpen && <WorkbenchHome
         jobs={batch?.jobs ?? []}
