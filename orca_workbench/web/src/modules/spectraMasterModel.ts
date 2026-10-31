@@ -9,6 +9,8 @@ export type MasterStickPoint = SpectralStickPoint & {
   rawY: number;
 };
 
+export const SPECTRAL_BLOCK_EXPORT_COLUMNS = ["source_block", "source_block_title", "source_kind", "soc_corrected", "source_record_json"];
+
 export type SpectralComparisonCompatibility = {
   status: "none" | "incompatible-axis" | "overlay-only" | "quantitative";
   canOverlay: boolean;
@@ -81,7 +83,14 @@ export function buildSpectralStickExportRows(dataset: SpectralDataset | null, po
     source_property: dataset?.source.propertyKey ?? null,
     source_path: dataset?.source.path ?? null,
     source_table_id: dataset?.source.tableId ?? null,
-    signal: dataset?.primarySignal.label ?? point.source.signalKind
+    signal: dataset?.primarySignal.label ?? point.source.signalKind,
+    ...(dataset?.source.block ? {
+      source_block: dataset.source.block.key,
+      source_block_title: dataset.source.block.title,
+      source_kind: point.source.metadata.spectrumKind,
+      soc_corrected: point.source.metadata.socCorrected,
+      source_record_json: point.source.metadata.sourceRow
+    } : {})
   }));
 }
 

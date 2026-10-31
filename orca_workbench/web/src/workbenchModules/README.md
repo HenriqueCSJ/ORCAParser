@@ -79,6 +79,14 @@ React must remain parser-backed. A viewer may derive display transforms and
 presentation-layer metrics from structured parser payloads, but it must not
 scrape ORCA text or infer missing spectroscopy data.
 
+Named `{key, title, ...tables}` block arrays from any producer also participate
+in the common table/spectral discovery. Their optional `PropertyTableBlock`
+descriptor is exported by the plugin SDK. Existing table IDs stay stable; new
+leaf tables retain original row positions and complete source records. The
+same electronic adapter separates source kind/gauge/SOC contexts and honors
+native transition labels. Do not create a separate method-owned spectrum
+renderer or merge different gauges into one curve.
+
 ## Modularization rule
 
 When extracting more code from `App.tsx`, prefer this order:

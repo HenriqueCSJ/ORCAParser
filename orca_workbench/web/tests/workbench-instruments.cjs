@@ -2,6 +2,7 @@
 const {spawn}=require("node:child_process");
 const path=require("node:path");
 const models=[
+  "workbench-named-spectra-models.cjs",
   "workbench-scoped-models.cjs",
   "workbench-snapshot-models.cjs",
   "workbench-plugin-interface.cjs",

@@ -127,6 +127,39 @@ owners key their shared models by actual relevant source sections/tables, so an
 unrelated section arriving does not repeat their scientific adaptation. The
 existing common spectral engine and mutable standalone fallback remain intact.
 
+## Named blocks
+
+A plugin can publish an array of named records with nonempty string `key` and
+`title` fields and nested record tables. Discovery collects these locations
+during the existing legacy table scan, then appends their leaf tables after all
+legacy tables. This avoids another complete tree traversal and preserves every
+existing table ID. Ordinary atomic rows and nested orbital/vector metadata are
+not expanded. Named descendants retain ancestor cycle guards and original array
+positions, including non-record gaps and dotted object keys.
+
+Their descriptors optionally include `block: {key, title, segments}`. Pages
+resolve object and array path segments and return complete original records.
+The raw-response fallback and catalog materializer use the same identities,
+titles, columns and source positions. No new method-specific viewer is added.
+
+The existing electronic spectral adapter consumes these tables and separates
+mixed `spectrum_kind`, `source_table` and `soc_corrected` contexts. Native
+transition labels, zero-based roots, fractional printed SOC multiplicities,
+signed strengths, printed wavelengths/wavenumbers and full source records remain
+available. Explicit `rotatory_strength_1e40_cgs` columns carry `10^-40 cgs`
+without numerical rescaling. Ambiguous legacy `rotatory_strength_cgs` fields keep
+their existing unit contract; a future explicit unit declaration is preferable
+to guessing a scale for arbitrary plugins. Named-block sticks CSV appends source
+block/kind/SOC fields and complete `source_record_json`; existing flat CSV columns
+retain their layout.
+
+`tools/validate_workbench_named_spectra.py` replays captured responses and checks
+the retained CASSCF fixture independently against printed source rows. It does
+not call the production parser. `web/tests/workbench-named-spectra-fixtures.cjs`
+checks the actual collectors/adapter/exports against those descriptors and rows,
+and derives benchmark scope keys from the real plugin declarations. All private
+inputs and reports remain outside Git.
+
 ## Reproduction
 
 `tools/benchmark_workbench_property_views.py` replays previously verified real

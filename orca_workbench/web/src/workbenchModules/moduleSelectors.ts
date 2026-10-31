@@ -12,6 +12,8 @@ import type { DomainItem, WorkspaceView } from "../workbenchDomain";
 import type { TableDataset, WorkbenchModulePlugin } from "./types";
 import { evaluateWorkbenchModule } from "./moduleCapabilities";
 import { isWorkbenchSnapshot, markWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
+import { appendNamedBlockTables, isNamedTableBlock, tableBlockTitle } from "./tableBlocks";
+import type { NamedBlockRoot } from "./tableBlocks";
 
 // Shared selector helpers keep parser-shape knowledge out of the Workbench host
 // and out of individual plugin registration records.
@@ -209,9 +211,11 @@ export function collectTableDatasets(properties: PropertiesResponse, visibleKeys
 function collectTableDatasetsUncached(properties: PropertiesResponse, visibleKeys: string[]) {
   if (properties.catalog && isWorkbenchSnapshot(properties)) return catalogTables(properties, visibleKeys);
   const tables: TableDataset[] = [];
+  const namedRoots: NamedBlockRoot[] = [];
   for (const key of visibleKeys) {
-    collectTableDatasetsFromValue(properties.properties[key], key, formatPropertyTitle(key), key, tables, new Set());
+    collectTableDatasetsFromValue(properties.properties[key], key, formatPropertyTitle(key), key, tables, new Set(), [], namedRoots);
   }
+  appendNamedBlockTables(namedRoots, tables);
   return tables;
 }
 
@@ -220,7 +224,9 @@ function buildCatalogTable(descriptor: NonNullable<PropertiesResponse["catalog"]
   for (const key of descriptor.segments) value = (value as Record<string, unknown>)[key];
   const rows = markWorkbenchSnapshot((value as unknown[]).filter(isPlainObject));
   return markWorkbenchSnapshot({id: descriptor.id, propertyKey: descriptor.propertyKey, path: descriptor.path,
-    title: [descriptor.propertyKey, ...descriptor.segments].map(formatPropertyTitle).join(" / "),
+    title: tableBlockTitle(descriptor.propertyKey, descriptor.segments, descriptor.block),
+    ...(descriptor.block ? {block: descriptor.block,
+      sourceRows: markWorkbenchSnapshot((value as unknown[]).flatMap((row, index) => isPlainObject(row) ? [index] : []))} : {}),
     columns: markWorkbenchSnapshot(descriptor.columns), rows});
 }
 const materializeCatalogTable = memoizeSnapshot(buildCatalogTable);
@@ -376,10 +382,17 @@ function collectTableDatasetsFromValue(
   title: string,
   path: string,
   tables: TableDataset[],
-  ancestors: Set<object>
+  ancestors: Set<object>,
+  segments: string[],
+  namedRoots: NamedBlockRoot[]
 ) {
   if (Array.isArray(value)) {
-    const rows = value.filter((item) => isPlainObject(item)) as Record<string, unknown>[];
+    const rows = value.filter((item, index) => {
+      if (!isPlainObject(item)) return false;
+      if (isNamedTableBlock(item)) namedRoots.push({value: item, propertyKey, segments: [...segments, String(index)],
+        ancestors: new Set(ancestors).add(value)});
+      return true;
+    }) as Record<string, unknown>[];
     if (rows.length > 0) {
       const columns = collectColumns(rows);
       if (columns.length > 0) {
@@ -408,7 +421,9 @@ function collectTableDatasetsFromValue(
         `${title} / ${formatPropertyTitle(key)}`,
         `${path}.${key}`,
         tables,
-        ancestors
+        ancestors,
+        [...segments, key],
+        namedRoots
       );
     }
   }

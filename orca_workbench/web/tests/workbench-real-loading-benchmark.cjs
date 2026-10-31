@@ -1,7 +1,9 @@
 // Real-payload frontend profiling; no parser/backend calls or production edits.
 // node tests/workbench-real-loading-benchmark.cjs --root REPO --fixtures-dir DIR
 //   --out EXTERNAL_JSON --trials 5 [--cases casscf,tddft,frequencies]
-//   [--profile-dir EXTERNAL_DIR]
+//   [--profile-dir EXTERNAL_DIR] [--casscf-spectra true]
+// The optional flag appends an independent CASE-spectra context for each CASSCF
+// fixture; MR loads first so its Spectra phase can measure reuse of that source.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -14,7 +16,7 @@ const METRICS = ["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyl
 
 function parseArgs() {
   const args = {};
-  const allowed = ["root", "fixtures-dir", "out", "trials", "cases", "profile-dir"];
+  const allowed = ["root", "fixtures-dir", "out", "trials", "cases", "profile-dir", "casscf-spectra"];
   for (let i = 2; i < process.argv.length; i += 2) {
     const flag = process.argv[i];
     assert.ok(flag.startsWith("--") && allowed.includes(flag.slice(2)), `Unknown flag ${flag}`);
@@ -29,6 +31,8 @@ function parseArgs() {
   args.out = path.resolve(args.out);
   args["fixtures-dir"] = path.resolve(args["fixtures-dir"]);
   args["profile-dir"] = args["profile-dir"] ? path.resolve(args["profile-dir"]) : null;
+  assert.ok([undefined, "true", "false"].includes(args["casscf-spectra"]), "--casscf-spectra must be true or false");
+  args["casscf-spectra"] = args["casscf-spectra"] === "true";
   args.cases = args.cases ? args.cases.split(",").map(value => value.trim()) : DEFAULT_CASES;
   assert.ok(args.cases.length && new Set(args.cases).size === args.cases.length, "Use unique, nonempty cases");
   for (const name of args.cases) assert.match(name, /^[a-zA-Z0-9_-]+$/, "Unsafe fixture name");
@@ -40,7 +44,7 @@ function parseArgs() {
   return args;
 }
 
-function fixture(name, directory) {
+function fixture(name, directory, casscfSpectra = false) {
   const file = path.join(directory, `${name}.json`);
   const data = JSON.parse(fs.readFileSync(file, "utf8"));
   for (const key of ["job", "properties", "provenance", "snapshots"]) assert.ok(data[key], `${file}: missing ${key}`);
@@ -66,6 +70,11 @@ function fixture(name, directory) {
   if (data.properties.properties.casscf) instruments.push("multireference");
   if (data.properties.properties.tddft || data.properties.properties.vibrations) instruments.push("spectra");
   if (data.properties.properties.vibrations) instruments.push("vibrations");
+  if (casscfSpectra) {
+    assert.ok(data.properties.properties.casscf, `${file}: separate CASSCF Spectra scenario requires CASSCF data`);
+    assert.ok(data.scope_keys?.spectra?.length, `${file}: no declared CASSCF spectral dependencies`);
+    instruments.splice(0, instruments.length, "multireference", "spectra");
+  }
   assert.equal(data.catalog?.schema, "orca-workbench/property-catalog.v1", `${file}: catalog fixture required`);
   assert.equal(data.catalog.revision, job.result_revision, `${file}: incoherent fixture revision`);
   assert.deepEqual(data.catalog.property_keys, data.properties.property_keys, `${file}: catalog inventory differs`);
@@ -90,7 +99,10 @@ function fixture(name, directory) {
       keys.forEach(key => loaded.add(key));
     }
   }
-  return { name, file, job, sectionCount: data.properties.property_keys.length, responses, instruments,
+  return { name: casscfSpectra ? `${name}-spectra` : name, fixtureName: name,
+    scenarioVariant: casscfSpectra ? "casscf-spectra-after-multireference" : "historical",
+    hasCasscf: Boolean(data.properties.properties.casscf),
+    file, job, sectionCount: data.properties.property_keys.length, responses, instruments,
     catalog, scopes, revision: data.catalog.revision, scopeKeys: data.scope_keys };
 }
 
@@ -331,6 +343,11 @@ async function main() {
   const webRoot = path.join(args.root, "orca_workbench", "web");
   assert.ok(fs.existsSync(path.join(webRoot, "src", "App.tsx")), "--root must point to the repository");
   const selected = args.cases.map(name => fixture(name, args["fixtures-dir"]));
+  if (args["casscf-spectra"]) {
+    const casscfCases = selected.filter(item => item.hasCasscf);
+    assert.ok(casscfCases.length, "--casscf-spectra requires a selected CASSCF fixture");
+    selected.push(...casscfCases.map(item => fixture(item.fixtureName, args["fixtures-dir"], true)));
+  }
   fs.mkdirSync(path.dirname(args.out), { recursive: true });
   if (args["profile-dir"]) fs.mkdirSync(args["profile-dir"], { recursive: true });
   const { createServer } = await import("vite");
@@ -351,6 +368,7 @@ async function main() {
   const report = {
     schema_version: 1, created_at: new Date().toISOString(), measurement_status: "preliminary",
     source_root: args.root, fixtures_dir: args["fixtures-dir"], output: args.out, trials_per_case: args.trials,
+    optional_casscf_spectra: args["casscf-spectra"],
     harness: __filename, browser_channel: process.env.WORKBENCH_BROWSER_CHANNEL || "msedge",
     viewport: { width: 1280, height: 900 }, cpu_profiling: Boolean(args["profile-dir"]), cpu_sampling_interval_us: 1000,
     host: { platform: process.platform, arch: process.arch, logical_cpus: os.cpus().length, node: process.version },
@@ -367,7 +385,8 @@ async function main() {
       "Ready DOM plus rendering opportunities does not establish visual correctness or instrument scientific validity",
       "All timing results remain preliminary until coordinator re-verification"],
     dependency_root: dependencies, vite_cache_dir: cacheDir,
-    fixtures: selected.map(item => ({ name: item.name, file: item.file, job_name: item.job.name,
+    fixtures: selected.map(item => ({ name: item.name, fixture_name: item.fixtureName, scenario_variant: item.scenarioVariant,
+      file: item.file, job_name: item.job.name,
       parsed_sections: item.sectionCount, instruments: item.instruments,
       revision: item.revision, scope_keys: item.scopeKeys, catalog_body_bytes: item.catalog.bytes,
       prepared_scope_body_bytes: Object.fromEntries(Object.entries(item.scopes).map(([keys, value]) => [keys, value.bytes])),

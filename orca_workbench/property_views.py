@@ -119,8 +119,16 @@ class PropertyViewIndex:
         self.revision = revision
         self._payload = payload
         self._tables: dict[str, _TableLocation] = {}
+        named_roots = []
         for key in payload["property_keys"]:
-            self._walk(payload["properties"][key], key, (), set())
+            self._walk(payload["properties"][key], key, (), set(), named_roots)
+        # Append block-owned tables after the legacy traversal. Existing IDs
+        # remain stable; named bundles are independent of a scientific method.
+        # Candidate roots come from the existing record scan: do not walk the
+        # complete property tree a second time just to look for named bundles.
+        for row, key, segments, ancestors in named_roots:
+            block = {"key": row["key"], "title": row["title"], "segments": list(segments)}
+            self._walk_named_blocks(row, key, segments, ancestors, block)
         self.catalog = {
             "schema": "orca-workbench/property-catalog.v1",
             "revision": revision,
@@ -138,35 +146,57 @@ class PropertyViewIndex:
     def _retained(self) -> dict[str, Any]:
         return {key: self._payload[key] for key in ("retained_backend_sections", "retained_backend_note")}
 
-    def _walk(self, value: Any, key: str, segments: tuple[str, ...], ancestors: set[int]) -> None:
+    def _walk(self, value: Any, key: str, segments: tuple[str, ...], ancestors: set[int], named_roots: list) -> None:
         if isinstance(value, (list, tuple)):
-            positions = []
-            columns: dict[str, None] = {}
-            for position, row in enumerate(value):
-                if isinstance(row, dict):
-                    positions.append(position)
-                    for column, _ in _json_members(row):
-                        columns.setdefault(column, None)
-            if positions and columns:
-                path = ".".join((key, *segments))
-                table_id = f"{key}:{path}:{len(self._tables)}"
-                self._tables[table_id] = _TableLocation({
-                    "id": table_id,
-                    "propertyKey": key,
-                    "path": path,
-                    "segments": list(segments),
-                    "columns": list(columns),
-                    "row_count": len(positions),
-                    "all_rows_are_objects": len(positions) == len(value),
-                }, None if len(positions) == len(value) else tuple(positions))
-            # The existing browser table collector does not recurse into arrays.
+            for position, row in self._add_table(value, key, segments):
+                named_roots.append((row, key, (*segments, str(position)), ancestors | {id(value)}))
             return
         if not isinstance(value, dict) or id(value) in ancestors:
             return
         ancestors.add(id(value))
         for name, nested in _json_members(value):
-            self._walk(nested, key, (*segments, name), ancestors)
+            self._walk(nested, key, (*segments, name), ancestors, named_roots)
         ancestors.remove(id(value))
+
+    def _add_table(self, value: list | tuple, key: str, segments: tuple[str, ...], block: dict[str, Any] | None = None) -> list[tuple[int, dict]]:
+        positions = []
+        named = []
+        columns: dict[str, None] = {}
+        for position, row in enumerate(value):
+            if isinstance(row, dict):
+                positions.append(position)
+                if (isinstance(row.get("key"), str) and row["key"].strip()
+                        and isinstance(row.get("title"), str) and row["title"].strip()):
+                    named.append((position, row))
+                for column, _ in _json_members(row):
+                    columns.setdefault(column, None)
+        if not positions or not columns:
+            return named
+        path = ".".join((key, *segments))
+        table_id = f"{key}:{path}:{len(self._tables)}"
+        self._tables[table_id] = _TableLocation({
+            "id": table_id, "propertyKey": key, "path": path,
+            "segments": list(segments), "columns": list(columns),
+            "row_count": len(positions), "all_rows_are_objects": len(positions) == len(value),
+            **({"block": block} if block is not None else {}),
+        }, None if len(positions) == len(value) else tuple(positions))
+        return named
+
+    def _walk_named_blocks(self, value: Any, key: str, segments: tuple[str, ...], ancestors: set[int], block: dict[str, Any] | None = None) -> None:
+        if not isinstance(value, (dict, list, tuple)) or id(value) in ancestors:
+            return
+        ancestors = ancestors | {id(value)}
+        if isinstance(value, (list, tuple)):
+            named = self._add_table(value, key, segments, block)
+            # Named records declare a bundle of tables. Ordinary atomic rows,
+            # vectors and matrices retain their existing table/raw semantics.
+            for index, row in named:
+                child_segments = (*segments, str(index))
+                child = {"key": row["key"], "title": row["title"], "segments": list(child_segments)}
+                self._walk_named_blocks(row, key, child_segments, ancestors, child)
+            return
+        for name, nested in _json_members(value):
+            self._walk_named_blocks(nested, key, (*segments, name), ancestors, block)
 
     def scope(self, keys: list[str] | None = None) -> dict[str, Any]:
         """Project complete requested sections in canonical property order."""
@@ -195,7 +225,7 @@ class PropertyViewIndex:
         for name in descriptor["segments"]:
             # JSON key normalization also handles raw integer keys before a
             # future cache rehydrates them as strings, and duplicate spellings.
-            value = dict(_json_members(value))[name]
+            value = value[int(name)] if isinstance(value, (list, tuple)) else dict(_json_members(value))[name]
         end = min(offset + limit, descriptor["row_count"])
         positions = (list(range(offset, end)) if location.record_positions is None
                      else list(location.record_positions[offset:end]))

@@ -443,10 +443,98 @@ calculations. Reports `m4b2-casscf-payload-profile.json` and
 this missing adapter and unnecessary first-view transfer before treating the
 CASSCF workflow as improved.
 
+## Milestone 4B3A — generic named spectral blocks
+
+Status: verified coverage/correctness substep, checkpoint
+`checkpoint/performance-m4b3a-20261031`. This does not complete 4B3 or the
+performance goal.
+
+Generic named `{key, title, ...tables}` array records now expose nested tables
+through the existing common collector, catalog and electronic spectral adapter.
+No CASSCF-specific spectral renderer or second numerical engine was added.
+Candidate block locations are collected during the existing table scan; an
+initial implementation's second complete tree walk was removed before the
+accepted controls. Ordinary per-atom orbital rows are not expanded. Every old
+table ID/column/record/source position remains unchanged; new tables append
+after them. Catalog pages also resolve array indices in native paths.
+
+The adapter separates mixed source kind/gauge/SOC groups, preserves native
+transition labels (including root zero and fractional printed SOC labels), and
+retains complete original records and printed wavelengths/wavenumbers. The
+explicit `rotatory_strength_1e40_cgs` field is labeled `10^-40 cgs`, with no
+numerical rescaling. Ambiguous legacy `rotatory_strength_cgs` contracts remain
+unchanged and need an explicit unit declaration before cross-source quantitative
+comparison. New-block CSV includes block/kind/SOC and full source record JSON;
+old flat CSV column layouts remain unchanged. TDDFT's 400 existing sticks now
+use their native transition labels; every other existing spectral field matches
+the prior checkpoint, and the frequency dataset is unchanged.
+
+The retained neutral HHol CASSCF output independently supplies six named blocks,
+12 absorption/CD tables and 2,874 transitions (1,437 per channel). A separate
+printed-row scanner, without invoking the production parser, matched every
+retained numerical field and native label/root/multiplicity/irrep/SOC/source
+header. The historical browser JSON captures had already normalized 225 signed
+zero fields through `JSON.stringify`; comparison accounts for that boundary.
+Synthetic actual `-0` inputs still retain their sign in the shared model.
+The actual browser collector/catalog/adapter/export models agree on all 392
+tables and 28,211 records across CASSCF, TDDFT and frequencies. Raw input trees
+remain unchanged; all 78 scoped dependency counts/availability and nine scoped
+owner-model comparisons pass. Six other owner fingerprints per fixture remain
+unchanged; intentional navigation/audit/spectral coverage changes are recorded.
+
+Accepted quiet catalog-construction controls alternate before/after order over
+nine fresh indexes per fixture, using already captured payloads. Medians:
+CASSCF 19.03 -> 47.87 ms for 58 -> 70 tables; TDDFT 64.12 -> 62.48 ms for 115;
+frequencies 25.58 -> 25.34 ms for 207. The extra CASSCF work indexes newly
+exposed records once per result. It is not a speedup. Complete HTTP replay
+reconstructs every section and table exactly. CASSCF catalog JSON grows from
+25,551 to 33,215 bytes; full/section bodies and all original pages are unchanged.
+Warm catalog medians are 4.15–4.80 ms in the final control. Full response and
+section timing varies; no causal HTTP speed gain is claimed.
+
+Fresh Edge contexts, three trials per fixture, before/after historical scenarios:
+CASSCF Overview 263.8 -> 282.8 ms, first multireference 555.3 -> 607.4 ms;
+TDDFT Overview 268.6 -> 278.5 ms, first Spectra 483.5 -> 476.4 ms; frequency
+Overview 255.6 -> 276.7 ms, Spectra 261.6 -> 271.3 ms, Vibrations 260.0 ->
+267.3 ms. All nine before and twelve after contexts pass without page, console,
+protocol or failed-request errors. The extra three after contexts explicitly
+open CASSCF Spectra after multireference: median 184.1 ms (178.3–196.1), zero
+additional requests/bytes in all three; Overview return median 64.8 ms. There
+was no old CASSCF spectral view to compare. Historical-scenario first CASSCF
+analysis is 52.1 ms slower here; first-view transfer and main-thread work remain
+required improvements. Local route fulfillment excludes parser, server cold
+construction/encoding, network and compression; Vite transforms, scheduling and
+all samples are retained. These are measured controls, not universal latencies.
+
+Verification: 75 targeted backend/service/progress/desktop tests; 25 model and
+18 browser instrument suites (including 18 scoped ownership/race/export cases);
+four named-block model checks; TypeScript and final production build pass.
+The existing bundle-size warning remains. D: outputs were read only, no ORCA
+calculation or parser replay was needed. The old 8788 backend/jobs are intact;
+health/page/new compiled assets return 200. New Python behavior is verified in
+fresh test apps rather than deployed into that retained process.
+
+Reproduction: `tools/validate_workbench_named_spectra.py`,
+`web/tests/workbench-named-spectra-fixtures.cjs`,
+`tools/benchmark_workbench_property_index.py`, the existing HTTP benchmark and
+`web/tests/workbench-real-loading-benchmark.cjs --casscf-spectra true`.
+Private fixtures, source paths, raw reports and build backups remain under the
+existing external performance directory. Accepted reports are
+`m4b3a-index-quiet.json`, `m4b3a-http-before.json`,
+`m4b3a-http-after-final.json`, `m4b3a-ui-before-quiet.json` and
+`m4b3a-ui-after-quiet.json`; the earlier pre-fusion HTTP candidate is superseded.
+
+Parallelization status at this checkpoint: independent HTTP requests and bounded
+native density batches already overlap; file parsing still has one worker,
+parser plugins remain sequential, and costly browser analysis still runs on the
+main thread. Isolated independent-file workers remain milestone 6, browser
+workers milestone 7. One browser execution worker assisted this iteration;
+accepted benchmarks ran without other root/worker tests or builds alongside.
+
 ## Next milestones
 
-4. Finish 4B3: first expose real nested CASSCF absorption/CD through the shared
-   spectral adapter; then connect the general explorer to versioned table pages,
+4. Finish 4B3: named CASSCF absorption/CD coverage is verified in 4B3A. Connect
+   the general explorer to versioned table pages,
    retaining global search/sort and complete exports, and reduce large first-
    activation transfers without dropping scientific detail. Verified 4B1/4B2
    supply the server protocol, catalog-first views and client ownership; 4A

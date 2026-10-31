@@ -146,6 +146,36 @@ def test_traversal_matches_json_numeric_keys_aliases_tuples_and_array_boundaries
         index.table(tables[0]["id"], limit=10001)
 
 
+def test_named_plugin_blocks_append_tables_with_native_paths_and_complete_pages():
+    rows = [None, {"from_root": 0, "to_root": 1, "energy_eV": 3.0, "oscillator_strength": 0.0}, {}]
+    block = {"key": "method-a", "title": "Native UV, CD data", "absorption": rows,
+             "extra": {"cd": [{"rotatory_strength_1e40_cgs": -0.3, "energy_eV": 3.0}]}}
+    # Unknown producers participate through shape, including dotted keys and
+    # a non-record preceding the named block. Old flat table IDs stay intact.
+    payload = parsed_property_payload({"future_plugin": {"bundles.v1": [False, block], "flat": [{"n": 1}]}})
+    index = PropertyViewIndex(payload, 9, {})
+    tables = index.catalog["tables"]
+    assert [table["path"] for table in tables] == ["future_plugin.bundles.v1", "future_plugin.flat",
+        "future_plugin.bundles.v1.1.absorption", "future_plugin.bundles.v1.1.extra.cd"]
+    assert tables[1]["id"] == "future_plugin:future_plugin.flat:1"
+    assert tables[2]["segments"] == ["bundles.v1", "1", "absorption"]
+    assert tables[2]["block"] == {"key": "method-a", "title": "Native UV, CD data", "segments": ["bundles.v1", "1"]}
+    page = index.table(tables[2]["id"], 0, 1)
+    assert page["rows"] == [rows[1]] and page["source_rows"] == [1]
+    assert page["rows"][0] is rows[1]
+    assert index.table(tables[2]["id"], 1, 1)["rows"] == [{}]
+    assert index.table(tables[3]["id"])["rows"][0]["rotatory_strength_1e40_cgs"] == -0.3
+
+
+def test_named_block_cycles_terminate_and_ordinary_atomic_rows_do_not_expand():
+    named = {"key": "a", "title": "Spectrum", "rows": [{"energy_eV": 1, "intensity": 1}]}
+    named["cycle"] = named
+    value = {"blocks": [named], "atomic": [{"atom": 0, "orbitals": [{"charge": 1}]}]}
+    named["parent"] = value
+    tables = PropertyViewIndex(parsed_property_payload({"plugin": value}), 1, {}).catalog["tables"]
+    assert [table["path"] for table in tables] == ["plugin.blocks", "plugin.atomic", "plugin.blocks.0.rows"]
+
+
 @pytest.mark.parametrize(("params", "status"), [
     ({"view": "unknown"}, 400),
     ({"view": ""}, 400),

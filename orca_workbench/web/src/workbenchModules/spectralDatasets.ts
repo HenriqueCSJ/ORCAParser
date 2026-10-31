@@ -1,4 +1,4 @@
-import type { PropertiesResponse } from "../api";
+import type { PropertiesResponse, PropertyTableBlock } from "../api";
 import {
   getSpectraColumns,
   getVibrationsObject,
@@ -6,6 +6,7 @@ import {
 } from "./moduleSelectors";
 import type { TableDataset } from "./types";
 import { isWorkbenchSnapshot, markWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
+import { collectColumns } from "../modules/workbenchShared";
 
 export const SPECTRAL_DATASET_SCHEMA = "orca-workbench/spectral-dataset.v1" as const;
 export const SPECTRAL_DATASET_INVENTORY_SCHEMA = "orca-workbench/spectral-dataset-inventory.v1" as const;
@@ -93,6 +94,8 @@ export type SpectralSelectionSet = {
 };
 
 export type SpectralDatasetSource = {
+  block?: PropertyTableBlock;
+  group?: {kind: unknown; table: unknown; soc: unknown};
   propertyKey: string;
   path: string;
   tableId: string | null;
@@ -304,36 +307,50 @@ export function summarizeSpectralDatasets(datasets: SpectralDataset[]): Spectral
 export function buildElectronicSpectralDatasets(tables: TableDataset[]): SpectralDataset[] {
   return tables
     .filter(isElectronicSpectraTable)
-    .map((table, datasetIndex): SpectralDataset | null => {
-      const columns = getSpectraColumns(table);
+    .flatMap(electronicTableViews)
+    .map((view, datasetIndex): SpectralDataset | null => {
+      const table = view.table;
+      const columns = getSpectraColumns({...table, columns: view.columns});
       if (!columns) {
         return null;
       }
       const context = tableContext(table);
       const signal = electronicSignalForTable(table, columns.y);
-      const sticks = table.rows
+      const sticks = view.rows
         .map((row, rowIndex): SpectralDatasetStick | null => {
+          const sourceRowIndex = view.sourceRows?.[rowIndex] ?? rowIndex;
           const energyEv = electronicEnergyEv(row, columns);
           const value = toNumber(row[columns.y]);
           if (energyEv === null || value === null) {
             return null;
           }
           return {
-            id: `${table.id}:stick:${rowIndex}`,
-            label: electronicStickLabel(row, rowIndex),
-            sourceRowIndex: rowIndex,
+            id: `${table.id}:stick:${sourceRowIndex}`,
+            label: electronicStickLabel(row, sourceRowIndex),
+            sourceRowIndex,
             x: energyEv,
             xUnit: "eV" as SpectralAxisUnit,
             value,
             signalKind: signal.kind,
             metadata: {
-              row: rowIndex + 1,
-              wavelengthNm: energyEv > 0 ? EV_NM_PRODUCT / energyEv : null,
-              wavenumberCm1: energyEv * EV_TO_CM1,
+              row: sourceRowIndex + 1,
+              wavelengthNm: (table.block ? firstNumber(row.wavelength_nm, row.wavelength) : null)
+                ?? (energyEv > 0 ? EV_NM_PRODUCT / energyEv : null),
+              wavenumberCm1: (table.block ? firstNumber(row["energy_cm-1"], row.energy_cm1) : null)
+                ?? energyEv * EV_TO_CM1,
               xColumn: columns.x,
               signalColumn: columns.y,
               energyColumn: columns.energy ?? null,
-              tableContext: context
+              tableContext: context,
+              ...(table.block ? {
+                sourceRow: row,
+                blockKey: table.block.key,
+                blockTitle: table.block.title,
+                printedWavelengthNm: firstNumber(row.wavelength_nm, row.wavelength),
+                printedWavenumberCm1: firstNumber(row["energy_cm-1"], row.energy_cm1),
+                spectrumKind: row.spectrum_kind ?? null,
+                socCorrected: row.soc_corrected ?? null
+              } : {})
             }
           };
         })
@@ -344,8 +361,8 @@ export function buildElectronicSpectralDatasets(tables: TableDataset[]): Spectra
       const defaultFwhm = guessSpectralDefaultFwhm(sticks, "eV");
       return {
         schema: SPECTRAL_DATASET_SCHEMA,
-        id: safeDatasetId(`electronic-${datasetIndex}-${table.id}`),
-        title: table.title,
+        id: safeDatasetId(table.block ? `electronic-${table.id}${view.suffix}` : `electronic-${datasetIndex}-${table.id}`),
+        title: view.title,
         family: "electronic",
         kind: signal.kind === "rotatory-strength" ? "electronic-cd" : "uv-vis-absorption",
         source: {
@@ -354,7 +371,9 @@ export function buildElectronicSpectralDatasets(tables: TableDataset[]): Spectra
           tableId: table.id,
           tableTitle: table.title,
           parserBacked: true,
-          adapter: "electronic-table"
+          adapter: "electronic-table",
+          ...(table.block ? {block: table.block} : {}),
+          ...(view.group ? {group: view.group} : {})
         },
         primaryAxis: {
           quantity: "energy",
@@ -409,6 +428,27 @@ export function buildElectronicSpectralDatasets(tables: TableDataset[]): Spectra
       };
     })
     .filter((dataset): dataset is SpectralDataset => dataset !== null);
+}
+
+function electronicTableViews(table: TableDataset) {
+  type View = {table: TableDataset; title: string; rows: Record<string, unknown>[]; columns: string[];
+    sourceRows?: number[]; suffix: string; group?: SpectralDatasetSource["group"]};
+  const whole: View = {table, title: table.title, rows: table.rows, columns: table.columns, sourceRows: table.sourceRows, suffix: ""};
+  if (!table.block) return [whole];
+  const groups = new Map<string, View>();
+  table.rows.forEach((row, index) => {
+    const group = {kind: row.spectrum_kind ?? null, table: row.source_table ?? null, soc: row.soc_corrected ?? null};
+    const key = JSON.stringify(group);
+    const sourceRow = table.sourceRows?.[index] ?? index;
+    if (!groups.has(key)) groups.set(key, {table, group, title: table.title,
+      rows: [], columns: [], sourceRows: [], suffix: `-source-${sourceRow}`});
+    const view = groups.get(key)!;
+    view.rows.push(row);
+    view.sourceRows!.push(sourceRow);
+  });
+  if (groups.size <= 1) return [whole];
+  return [...groups.values()].map(view => ({...view, columns: collectColumns(view.rows),
+    title: `${table.title} / ${String(view.group!.kind ?? view.group!.table ?? "Unreported source")}${view.group!.soc === true ? " (SOC)" : ""}`}));
 }
 
 export function isElectronicSpectraTable(table: TableDataset) {
@@ -786,11 +826,14 @@ export function buildImportedSpectralDataset(input: ImportedSpectralDatasetInput
 }
 
 function electronicSignalForTable(table: TableDataset, signalColumn: string): SpectralDatasetSignal {
+  const column = normalizeText(signalColumn);
   const signalContext = normalizeText(`${tableContext(table)} ${signalColumn}`);
-  if (signalContext.includes("rotatory") || /\bcd\b/.test(signalContext)) {
+  // A bundle title may mention both UV and CD. The actual selected signal
+  // column is authoritative; absorption must not inherit CD from that title.
+  if (column.includes("rotatory") || (!/oscillator|fosc/.test(column) && /\bcd\b/.test(signalContext))) {
     return {
       kind: "rotatory-strength",
-      unit: "cgs",
+      unit: /1e40[_\s-]*cgs/.test(column) ? "10^-40 cgs" : "cgs",
       label: "rotatory strength",
       signed: true
     };
@@ -933,6 +976,11 @@ function electronicEnergyEv(
 }
 
 function electronicStickLabel(row: Record<string, unknown>, rowIndex: number) {
+  const nativeLabel = (...values: unknown[]) => values.find(value =>
+    (typeof value === "string" && value.trim()) || (typeof value === "number" && Number.isFinite(value)));
+  const from = nativeLabel(row.from_label, row.from_state_label, row.from);
+  const to = nativeLabel(row.to_label, row.to_state_label, row.to);
+  if (from !== undefined && to !== undefined) return `${from} → ${to}`;
   const state = firstNumber(row.state, row.state_index, row.root, row.root_index, row.transition);
   return state !== null ? `State ${state}` : `Transition ${rowIndex + 1}`;
 }

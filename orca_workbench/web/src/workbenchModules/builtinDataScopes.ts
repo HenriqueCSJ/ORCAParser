@@ -1,6 +1,6 @@
 import type { PropertyCatalog } from "../api";
 import type { BuiltinWorkbenchModuleId, TableDataset, WorkbenchModulePlugin } from "./types";
-import { formatPropertyTitle } from "../modules/workbenchShared";
+import { tableBlockTitle } from "./tableBlocks";
 import { isGeometryTable } from "../modules/geometryTables";
 import { isElectronicSpectraTable } from "./spectralDatasets";
 import { isExcitedStateTable, isMultiReferenceTable, isNboTable, isOptimizationTable,
@@ -11,7 +11,7 @@ import { memoizeSnapshot } from "./snapshotMemo";
 // models merely to decide which sections to request. Every spectral method
 // follows the same shared electronic/vibrational dataset owners.
 const descriptorTables = memoizeSnapshot((catalog: PropertyCatalog) => catalog.tables.map(table => ({
-  ...table, title: [table.propertyKey, ...table.segments].map(formatPropertyTitle).join(" / "), rows: []
+  ...table, title: tableBlockTitle(table.propertyKey, table.segments, table.block), rows: []
 } as TableDataset)));
 const population = ["final_snapshot", "mulliken", "loewdin", "hirshfeld", "mbis", "chelpg", "nbo"];
 const molecular = ["geometry", "final_snapshot", "mayer", "nbo", "dipole", "scf", "metadata", "job_snapshot", "density_analysis", ...population];

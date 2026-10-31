@@ -97,9 +97,11 @@ export type PropertiesResponse = {
   catalog?: PropertyCatalog;
 };
 
+export type PropertyTableBlock = {key: string; title: string; segments: string[]};
 export type PropertyTableDescriptor = {
   id: string; propertyKey: string; path: string; segments: string[];
   columns: string[]; row_count: number; all_rows_are_objects: boolean;
+  block?: PropertyTableBlock;
 };
 export type PropertyCatalog = {
   schema: "orca-workbench/property-catalog.v1";

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ExportOptions, PropertiesResponse, PropertyCatalog, ProvenanceResponse, SnapshotResponse, WorkbenchJob } from "../api";
+import type { ExportOptions, PropertiesResponse, PropertyCatalog, PropertyTableBlock, ProvenanceResponse, SnapshotResponse, WorkbenchJob } from "../api";
 
 export type BuiltinWorkbenchModuleId =
   | "overview"
@@ -62,6 +62,8 @@ export type WorkbenchModuleManifestEntry = WorkbenchModuleManifestMetadata & {
 };
 
 export type TableDataset = {
+  block?: PropertyTableBlock;
+  sourceRows?: number[];
   id: string;
   title: string;
   propertyKey: string;

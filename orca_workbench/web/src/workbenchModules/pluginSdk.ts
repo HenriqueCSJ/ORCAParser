@@ -5,7 +5,7 @@ export type { WorkbenchPluginBundle } from "./pluginDiscovery";
 export { adoptPropertySnapshot, markWorkbenchSnapshot, isWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
 export { evaluateWorkbenchModule } from "./moduleCapabilities";
 export { moduleDataState } from "./moduleLoading";
-export type { PropertyCatalog, PropertyTableDescriptor } from "../api";
+export type { PropertyCatalog, PropertyTableDescriptor, PropertyTableBlock } from "../api";
 export { WorkbenchPanel, WorkbenchToolbar, WorkbenchField, WorkbenchNotice } from "../modules/WorkbenchUi";
 export { DomainEmpty, TablePreview, ModuleAuditDrawer, SummaryField, Metric } from "../modules/ModulePanels";
 export { SpectraMasterWorkbench } from "../modules/SpectraMasterWorkbench";

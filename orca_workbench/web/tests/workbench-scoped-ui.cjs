@@ -417,6 +417,119 @@ async function spectraLazyNboAudit(browser, url) {
   } finally { gate.resolve(); await test.close(); }
 }
 
+function namedSpectralPublication(id, revision) {
+  const { job, full: original } = publication(id, revision);
+  const transition = extra => ({ from: "0-4A", to: "1-4A", from_root: 0, to_root: 1,
+    from_multiplicity: 4, to_multiplicity: 4, from_irrep: "A", to_irrep: "A",
+    energy_eV: 3.0087, wavelength_nm: 412.1, "energy_cm-1": 24267.7,
+    source_table: "native electric dipole", spectrum_kind: "absorption_electric_dipole", soc_corrected: false, ...extra });
+  const rows = [null,
+    transition({ oscillator_strength: 0 }),
+    transition({ energy_eV: 3.02, oscillator_strength: 0.2, spectrum_kind: "absorption_velocity_dipole", source_table: "native velocity dipole" }),
+    transition({ energy_eV: 4.125, wavelength_nm: 300.6, "energy_cm-1": 33271.4, to: "2-4A", to_root: 2, oscillator_strength: 0.7 }),
+    transition({ energy_eV: 3.03, rotatory_strength_1e40_cgs: -0.32833, spectrum_kind: "cd_electric_dipole", source_table: "native rotatory strengths" }),
+    transition({ energy_eV: 3.04, oscillator_strength: 0.4, soc_corrected: true })
+  ];
+  const block = { key: "unknown_driver", title: "Native UV, CD spectra", segments: ["bundles.v1", "1"] };
+  const properties = {
+    metadata: original.properties.metadata,
+    future_plugin: { "bundles.v1": [null, { key: block.key, title: block.title, transitions: rows }] },
+    fixture_payload: original.properties.fixture_payload
+  };
+  const property_keys = Object.keys(properties);
+  const full = { property_keys, properties };
+  const tablePath = "future_plugin.bundles.v1.1.transitions";
+  const namedTable = { id: `future_plugin:${tablePath}:2`, propertyKey: "future_plugin", path: tablePath,
+    segments: ["bundles.v1", "1", "transitions"], block,
+    columns: [...new Set(rows.filter(Boolean).flatMap(Object.keys))], row_count: 5, all_rows_are_objects: false };
+  const tables = [
+    { id: "future_plugin:future_plugin.bundles.v1:0", propertyKey: "future_plugin", path: "future_plugin.bundles.v1",
+      segments: ["bundles.v1"], columns: ["key", "title", "transitions"], row_count: 1, all_rows_are_objects: false },
+    { id: "fixture_payload:fixture_payload.rows:1", propertyKey: "fixture_payload", path: "fixture_payload.rows", segments: ["rows"],
+      columns: ["id", "marker", "value"], row_count: 1, all_rows_are_objects: true },
+    namedTable
+  ];
+  const catalog = { schema: "orca-workbench/property-catalog.v1", revision, job, property_keys, tables,
+    sections: property_keys.map(key => ({ key, kind: "object", fields: Object.keys(properties[key]) })) };
+  return { job, full, catalog, rows, namedTable };
+}
+
+async function namedSpectralBlocks(browser, url) {
+  const test = await createFixture(browser, url, { publication: namedSpectralPublication });
+  try {
+    assert.equal(test.requests("scope").length, 0, "Named catalog caused an Overview section request");
+    const nav = test.page.getByRole("navigation", { name: "Workbench views", exact: true });
+    assert.equal(await nav.getByRole("button", { name: "Spectra", exact: true }).count(), 1,
+      "Catalog did not discover Spectra for an unknown producer's named block");
+    await navigate(test, "Spectra", "spectra");
+    const spectra = test.page.locator('[data-module-id="spectra"]');
+    const master = spectra.locator('.spectra-master-workbench:not(.empty)');
+    await master.waitFor();
+    assert.equal(await master.count(), 1, "Named sources did not use the common master instrument");
+    assert.equal(await master.getAttribute("data-master-dataset-count"), "4", "Gauges/CD/SOC were mixed or lost");
+    assert.deepEqual(test.requests("scope").map(item => item.keys), [["future_plugin"]], "Unknown producer fetched unrelated sections");
+
+    const inventoryText = await exported(test, "orca-spectral-dataset-inventory.json", () => spectra.getByRole("button", { name: "Export inventory JSON", exact: true }).click());
+    const inventory = JSON.parse(inventoryText);
+    assert.equal(inventory.datasets.length, 4);
+    assert.ok(inventory.datasets.every(dataset => dataset.source.adapter === "electronic-table"
+      && dataset.source.propertyKey === "future_plugin" && dataset.source.block.key === "unknown_driver"), "Named datasets bypassed the common adapter or lost block identity");
+
+    const expected = namedSpectralPublication("a", 1);
+    const groups = [
+      { kind: "absorption_electric_dipole", soc: false, positions: [1, 3], unit: "dimensionless" },
+      { kind: "absorption_velocity_dipole", soc: false, positions: [2], unit: "dimensionless" },
+      { kind: "cd_electric_dipole", soc: false, positions: [4], unit: "10^-40 cgs" },
+      { kind: "absorption_electric_dipole", soc: true, positions: [5], unit: "dimensionless" }
+    ];
+    const picker = master.getByRole("combobox", { name: "Active spectral dataset", exact: true });
+    const choices = await picker.locator("option").evaluateAll(options => options.map(option => ({ value: option.value, title: option.textContent })));
+    assert.equal(choices.length, 4);
+    await master.locator(".spectra-export-menu > summary").click();
+    const columns = ["dataset", "dataset_id", "stick_id", "label", "x", "axis_unit", "intensity", "raw_x", "raw_axis_unit", "raw_intensity", "raw_signal_unit", "source_row", "source_property", "source_path", "source_table_id", "signal",
+      "source_block", "source_block_title", "source_kind", "soc_corrected", "source_record_json"];
+    const csvCell = value => {
+      const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    for (const group of groups) {
+      const matching = choices.filter(choice => choice.title.includes(group.kind) && choice.title.endsWith("(SOC)") === group.soc);
+      assert.equal(matching.length, 1, `Ambiguous named dataset ${group.kind}/${group.soc}`);
+      const choice = matching[0];
+      await picker.selectOption(choice.value);
+      await until(async () => await master.locator(".spectra-master-svg").getAttribute("data-active-dataset") === choice.value, "Master plot did not select named dataset");
+      await flush(test.page);
+      const sourceDataset = inventory.datasets.find(dataset => dataset.id === choice.value);
+      assert.equal(sourceDataset.primarySignal.unit, group.unit);
+      assert.equal(sourceDataset.kind, group.kind.startsWith("cd_") ? "electronic-cd" : "uv-vis-absorption");
+      assert.deepEqual(sourceDataset.sticks.map(stick => stick.sourceRowIndex), group.positions, "Original row positions changed after grouping");
+      const text = await exported(test, "orca-spectra-master-sticks.csv", () => master.getByRole("button", { name: "Export master sticks CSV", exact: true }).click());
+      const rows = group.positions.map(position => {
+        const source = expected.rows[position], intensity = source.oscillator_strength ?? source.rotatory_strength_1e40_cgs;
+        assert.deepEqual(sourceDataset.sticks.find(stick => stick.sourceRowIndex === position).metadata.sourceRow, source,
+          "Inventory omitted native source fields or precision");
+        assert.equal(sourceDataset.sticks.find(stick => stick.sourceRowIndex === position).metadata.wavelengthNm, source.wavelength_nm);
+        assert.equal(sourceDataset.sticks.find(stick => stick.sourceRowIndex === position).metadata.wavenumberCm1, source["energy_cm-1"]);
+        return [choice.title, choice.value, `${expected.namedTable.id}:stick:${position}`, `${source.from} → ${source.to}`,
+          source.energy_eV, "eV", intensity, source.energy_eV, "eV", intensity, group.unit, position + 1,
+          "future_plugin", expected.namedTable.path, expected.namedTable.id,
+          group.kind.startsWith("cd_") ? "rotatory strength" : "oscillator strength", "unknown_driver", "Native UV, CD spectra",
+          group.kind, group.soc, source];
+      });
+      const exactCsv = [columns, ...rows].map(row => row.map(csvCell).join(",")).join("\n");
+      assert.deepEqual(Buffer.from(text, "utf8"), Buffer.from(exactCsv, "utf8"), `Incomplete or changed ${group.kind}/${group.soc} CSV bytes`);
+    }
+    assert.equal(await spectra.locator(".spectrum-workbench").count(), 0, "Dataset selection mounted the closed legacy plot");
+    await navigate(test, "Overview", "overview");
+    await navigate(test, "Spectra", "spectra");
+    await spectra.locator('.spectra-master-workbench[data-master-dataset-count="4"]').waitFor();
+    assert.deepEqual(test.requests("scope").map(item => item.keys), [["future_plugin"]], "Reopening named Spectra refetched sections");
+    assert.equal(test.requests("catalog").length, 1, "Reopening named Spectra refetched its catalog");
+    assert.deepEqual(test.state.consoleErrors, [], "Named Spectra emitted console errors");
+    test.check();
+  } finally { await test.close(); }
+}
+
 async function main() {
   const args = {};
   for (let i = 2; i < process.argv.length; i += 2) {
@@ -438,7 +551,8 @@ async function main() {
     ...["selection", "job"].map(change => [`export suppressed after ${change} change`, (browser, url) => exportRace(browser, url, change)]),
     ...["selection", "job"].map(change => [`export suppressed after ${change} change late 500`, (browser, url) => exportRace(browser, url, change, 500)]),
     ["older-server complete-response compatibility", legacyFallback],
-    ["Spectra legacy audit lazily loads NBO once and reuses it", spectraLazyNboAudit]
+    ["Spectra legacy audit lazily loads NBO once and reuses it", spectraLazyNboAudit],
+    ["named spectral blocks from unknown producer share master; electric velocity CD SOC exports and reuse", namedSpectralBlocks]
   ].filter(([name]) => !args.checks || name.toLowerCase().includes(args.checks.toLowerCase()));
   assert.ok(checks.length, "--checks did not select any check");
   try {

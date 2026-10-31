@@ -4,6 +4,7 @@ import {
   buildSpectralComparisonMetrics,
   buildSpectralPeakTableRows,
   buildSpectralStickExportRows,
+  SPECTRAL_BLOCK_EXPORT_COLUMNS,
   convertSpectralAxisValue as convertAxisValue,
   spectralComparisonCompatibility,
   spectralYDomain
@@ -762,7 +763,7 @@ export function SpectraMasterWorkbench({ datasets, summary }: SpectraMasterWorkb
               <fieldset>
                 <legend>Data</legend>
                 <button type="button" onClick={() => downloadCsv("orca-spectra-master-plot.csv", plotRows, MASTER_PLOT_COLUMNS)}>Export master plot CSV</button>
-                <button type="button" onClick={() => downloadCsv("orca-spectra-master-sticks.csv", buildSpectralStickExportRows(activeDataset, activePoints, controls.axisUnit), MASTER_STICK_COLUMNS)}>Export master sticks CSV</button>
+                <button type="button" onClick={() => downloadCsv("orca-spectra-master-sticks.csv", buildSpectralStickExportRows(activeDataset, activePoints, controls.axisUnit), activeDataset?.source.block ? [...MASTER_STICK_COLUMNS, ...SPECTRAL_BLOCK_EXPORT_COLUMNS] : MASTER_STICK_COLUMNS)}>Export master sticks CSV</button>
                 <button type="button" onClick={() => downloadCsv("orca-spectra-master-peaks.csv", buildPeakRows(peaks), MASTER_PEAK_COLUMNS)}>Export master peaks CSV</button>
                 <button type="button" onClick={() => downloadCsv("orca-spectra-master-bands.csv", buildBandRows(peaks, activeCurve), MASTER_BAND_COLUMNS)}>Export master bands CSV</button>
                 <button type="button" onClick={() => downloadCsv("orca-spectra-master-selection.csv", buildSelectionRows(savedSelections, activePoints), MASTER_SELECTION_COLUMNS)}>Export master selection CSV</button>
