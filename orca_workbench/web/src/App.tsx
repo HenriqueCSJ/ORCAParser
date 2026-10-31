@@ -1,4 +1,5 @@
 import { Fragment, ReactNode, CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent as ReactSyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
+import { adoptPropertySnapshot, markWorkbenchSnapshot } from "./workbenchModules/snapshotMemo";
 import {
   DiscoveredFile,
   ExportOptions,
@@ -628,7 +629,8 @@ function App() {
   }, [batchId, batchRunning]);
 
   const selectedJob = useMemo(() => {
-    return batch?.jobs.find((job) => job.id === selectedJobId) ?? batch?.jobs[0] ?? null;
+    const job = batch?.jobs.find((job) => job.id === selectedJobId) ?? batch?.jobs[0] ?? null;
+    return job ? markWorkbenchSnapshot(job) : null;
   }, [batch, selectedJobId]);
 
   // Hide a previous job's details in the same render that selects a new job.
@@ -662,7 +664,7 @@ function App() {
         if (cancelled) {
           return;
         }
-        setJobDetails({ jobId, properties: props });
+        setJobDetails({ jobId, properties: adoptPropertySnapshot(props) });
         setSelectedProperties(props.property_keys);
         setFocusedProperty(props.property_keys[0] ?? "");
       } catch (error) {
@@ -719,7 +721,7 @@ function App() {
   }, [focusedProperty, properties, selectedProperties]);
 
   const visibleKeys = useMemo(
-    () => properties?.property_keys.filter((key) => selectedProperties.includes(key)) ?? [],
+    () => markWorkbenchSnapshot(properties?.property_keys.filter((key) => selectedProperties.includes(key)) ?? []),
     [properties, selectedProperties]
   );
   const tables = useMemo(

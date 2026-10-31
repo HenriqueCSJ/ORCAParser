@@ -1,11 +1,46 @@
 import type { PropertiesResponse } from "../api";
+import { isWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
 import type { BondOrderPoint, BondOrderSource, BondOrderSourceKind, GeometryAtom } from "../workbenchDomain";
 import { normalizeBondOrderSymbol } from "./moleculeAtomIndexing";
 import { distanceBetweenAtoms } from "./moleculeConnectivity";
 import { firstNumber, formatNullableNumber, getArray, getRecord, isPlainObject, toNumber } from "./workbenchShared";
 import { getNboObject } from "../workbenchModules/moduleSelectors";
 
+const noBondCoordinates: GeometryAtom[] = [];
+const sharedBondSources = memoizeSnapshot((properties: PropertiesResponse) => buildBondOrderSourcesUncached(properties, noBondCoordinates));
+const sharedCoordinateProjection = memoizeSnapshot((sources: BondOrderSource[], atoms: GeometryAtom[]) => projectBondCoordinates(sources, atoms));
+
 export function buildBondOrderSources(properties: PropertiesResponse | null, atoms: GeometryAtom[]) {
+  if (!isWorkbenchSnapshot(properties)) return buildBondOrderSourcesUncached(properties, atoms);
+  const sources = sharedBondSources(properties);
+  if (!atoms.length) return sources;
+  return isWorkbenchSnapshot(atoms) ? sharedCoordinateProjection(sources, atoms) : projectBondCoordinates(sources, atoms);
+}
+
+function projectBondCoordinates(sources: BondOrderSource[], atoms: GeometryAtom[]): BondOrderSource[] {
+  // Geometry supplies distances only. The printed source owns atom identities,
+  // labels and values. A different frame never repairs an unresolved identity.
+  const indexed = new Map<string, GeometryAtom>();
+  for (const atom of atoms) {
+    if (typeof atom.row !== "number") continue;
+    const key = `${atom.row}:${normalizeBondOrderSymbol(atom.symbol)}`;
+    if (!indexed.has(key)) indexed.set(key, atom); // Preserve first-match semantics.
+  }
+  const distances = new Map<string, number | null>();
+  return sources.map(source => ({ ...source, rows: source.rows.map(row => {
+    const left = `${row.atomIRow}:${row.atomISymbol ?? ""}`;
+    const right = `${row.atomJRow}:${row.atomJSymbol ?? ""}`;
+    const key = row.atomIRow < row.atomJRow ? `${left}|${right}` : `${right}|${left}`;
+    if (!distances.has(key)) {
+      const atomI = row.atomISymbol ? indexed.get(left) : undefined;
+      const atomJ = row.atomJSymbol ? indexed.get(right) : undefined;
+      distances.set(key, atomI && atomJ ? distanceBetweenAtoms(atomI, atomJ) : null);
+    }
+    return { ...row, distanceAng: distances.get(key) ?? null };
+  }) }));
+}
+
+function buildBondOrderSourcesUncached(properties: PropertiesResponse | null, atoms: GeometryAtom[]) {
   const sources: BondOrderSource[] = [];
   const allProperties = properties?.properties ?? {};
   const mayer = getRecord(allProperties.mayer);

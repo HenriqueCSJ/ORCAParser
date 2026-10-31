@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { isWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
 import type { PropertiesResponse } from "../api";
 import { DomainWorkspace } from "./DataWorkspaces";
 import { DomainEmpty, ModuleAuditDrawer, TablePreview } from "./ModulePanels";
@@ -1867,7 +1868,13 @@ function buildCasscfMacroPoints(casscf: Record<string, unknown>): CasscfMacroPoi
   });
 }
 
+const sharedStateComparisons = memoizeSnapshot((casscf: Record<string, unknown>) => buildCasscfStateComparisonsUncached(casscf));
+
 function buildCasscfStateComparisons(casscf: Record<string, unknown>): CasscfStateComparison[] {
+  return isWorkbenchSnapshot(casscf) ? sharedStateComparisons(casscf) : buildCasscfStateComparisonsUncached(casscf);
+}
+
+function buildCasscfStateComparisonsUncached(casscf: Record<string, unknown>): CasscfStateComparison[] {
   const states = buildCasscfScientificStates(casscf);
   const casStates = states.filter((state) => state.method === "CASSCF");
   const nevStates = states.filter((state) => state.method === "NEVPT2");

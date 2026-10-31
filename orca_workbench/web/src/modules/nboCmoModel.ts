@@ -1,3 +1,4 @@
+import { isWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
 import { firstNumber, getArray, getRecord, isPlainObject, toNumber } from "./workbenchShared";
 
 export type CmoSpin = "" | "a" | "b";
@@ -49,7 +50,13 @@ function cmoSource(nbo: Record<string, unknown>, path: string): CmoSource {
 
 // Parser-owned ORCA indices are already zero-based. Only legacy NBO-only records
 // need the one-to-zero conversion; never subtract from orca_orbital_index again.
+const sharedCmoLookup = memoizeSnapshot((nbo: Record<string, unknown>) => buildNboCmoLookupUncached(nbo));
+
 export function buildNboCmoLookup(nbo: Record<string, unknown> | null): NboCmoLookup {
+  return isWorkbenchSnapshot(nbo) ? sharedCmoLookup(nbo) : buildNboCmoLookupUncached(nbo);
+}
+
+function buildNboCmoLookupUncached(nbo: Record<string, unknown> | null): NboCmoLookup {
   const lookup: NboCmoLookup = { "": new Map(), a: new Map(), b: new Map() };
   if (!nbo) return lookup;
   const sources: Array<[CmoSpin, string, unknown[]]> = [

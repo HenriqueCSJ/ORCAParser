@@ -13,6 +13,7 @@ import type {
   WorkbenchModuleContext,
   WorkbenchModulePlugin
 } from "./types";
+import { evaluateWorkbenchModule } from "./moduleCapabilities";
 
 // Registry-level helpers stay data-only so module renderers can evolve without
 // owning architecture, evidence, or export-contract bookkeeping.
@@ -24,7 +25,10 @@ export function buildModuleEvidenceReadiness(
   plugin: WorkbenchModulePlugin,
   context: WorkbenchModuleContext
 ): ModuleEvidenceReadiness {
-  const corpus = buildModuleEvidenceCorpus(context);
+  return evidenceReadiness(plugin, context, buildModuleEvidenceCorpus(context));
+}
+
+function evidenceReadiness(plugin: WorkbenchModulePlugin, context: WorkbenchModuleContext, corpus: string): ModuleEvidenceReadiness {
   const items = plugin.presentation.evidenceChecklist.map((label) => {
     const special = moduleEvidenceSpecialMatch(label, context, corpus);
     if (special) {
@@ -60,7 +64,8 @@ export function buildOverviewPluginArchitectureManifest(
 ): OverviewPluginArchitectureManifest {
   const job = context.job;
   const tableRows = context.tables.reduce((sum, table) => sum + table.rows.length, 0);
-  const architectureRows = plugins.map((plugin) => buildOverviewPluginArchitectureRow(plugin, plugins, context));
+  const corpus = buildModuleEvidenceCorpus(context);
+  const architectureRows = plugins.map((plugin) => buildOverviewPluginArchitectureRow(plugin, plugins, context, corpus));
   const scientificRows = architectureRows.filter((row) => row.category === "scientific");
   const readyModules = architectureRows.filter((row) => row.status === "ok").length;
   const warningModules = architectureRows.filter((row) => row.status === "warn").length;
@@ -105,11 +110,11 @@ export function buildOverviewPluginArchitectureManifest(
 function buildOverviewPluginArchitectureRow(
   plugin: WorkbenchModulePlugin,
   plugins: WorkbenchModulePlugin[],
-  context: WorkbenchModuleContext
+  context: WorkbenchModuleContext,
+  corpus: string
 ): OverviewPluginArchitectureRow {
-  const evidenceCount = plugin.count(context);
-  const available = plugin.isAvailable ? plugin.isAvailable(context, evidenceCount) : evidenceCount > 0;
-  const readiness = buildModuleEvidenceReadiness(plugin, context);
+  const { count: evidenceCount, available } = evaluateWorkbenchModule(plugin, context);
+  const readiness = evidenceReadiness(plugin, context, corpus);
   const status: ProvenanceAuditStatus = !available
     ? "missing"
     : readiness.status === "ready"

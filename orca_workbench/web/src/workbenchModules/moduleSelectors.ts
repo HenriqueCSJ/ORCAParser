@@ -10,6 +10,8 @@ import {
 } from "../workbenchDomain";
 import type { DomainItem, WorkspaceView } from "../workbenchDomain";
 import type { TableDataset, WorkbenchModulePlugin } from "./types";
+import { evaluateWorkbenchModule } from "./moduleCapabilities";
+import { isWorkbenchSnapshot, markWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
 
 // Shared selector helpers keep parser-shape knowledge out of the Workbench host
 // and out of individual plugin registration records.
@@ -79,8 +81,7 @@ export function buildDomainItems(
   const context = { job, properties, visibleKeys, tables };
   return plugins
     .map((plugin) => {
-      const count = plugin.count(context);
-      const available = plugin.isAvailable ? plugin.isAvailable(context, count) : count > 0;
+      const { count, available } = evaluateWorkbenchModule(plugin, context);
       return {
         id: plugin.id,
         label: plugin.label,
@@ -189,7 +190,23 @@ export function selectedPropertyObject(properties: PropertiesResponse, visibleKe
   );
 }
 
+function snapshotTables(properties: PropertiesResponse, visibleKeys: string[]) {
+  const tables = collectTableDatasetsUncached(properties, visibleKeys);
+  for (const table of tables) {
+    markWorkbenchSnapshot(table);
+    markWorkbenchSnapshot(table.rows);
+    markWorkbenchSnapshot(table.columns);
+  }
+  return markWorkbenchSnapshot(tables);
+}
+const sharedTables = memoizeSnapshot(snapshotTables);
+
 export function collectTableDatasets(properties: PropertiesResponse, visibleKeys: string[]) {
+  if (!isWorkbenchSnapshot(properties)) return collectTableDatasetsUncached(properties, visibleKeys);
+  return isWorkbenchSnapshot(visibleKeys) ? sharedTables(properties, visibleKeys) : snapshotTables(properties, visibleKeys);
+}
+
+function collectTableDatasetsUncached(properties: PropertiesResponse, visibleKeys: string[]) {
   const tables: TableDataset[] = [];
   for (const key of visibleKeys) {
     collectTableDatasetsFromValue(properties.properties[key], key, formatPropertyTitle(key), key, tables, new Set());

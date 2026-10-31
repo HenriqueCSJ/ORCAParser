@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { isWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
 
 import type { PropertiesResponse } from "../api";
 import type {
@@ -970,7 +971,17 @@ export function countChargeSpinWorkbenchPanels(properties: PropertiesResponse | 
   return chargeCount + spinCount + Number(comparisons.length > 0);
 }
 
+const noPopulationTables: TableDataset[] = [];
+const sharedPopulationSchemes = memoizeSnapshot((properties: PropertiesResponse, tables: TableDataset[]) =>
+  buildChargeSpinSchemesUncached(properties, tables));
+
 export function buildChargeSpinSchemes(properties: PropertiesResponse | null, tables: TableDataset[], _atoms: GeometryAtom[] = []): ChargeSpinScheme[] {
+  return isWorkbenchSnapshot(properties) && (!tables.length || isWorkbenchSnapshot(tables))
+    ? sharedPopulationSchemes(properties, tables.length ? tables : noPopulationTables)
+    : buildChargeSpinSchemesUncached(properties, tables);
+}
+
+function buildChargeSpinSchemesUncached(properties: PropertiesResponse | null, tables: TableDataset[]): ChargeSpinScheme[] {
   // Population identities belong to their source, independently of displayed coordinates.
   const schemes: ChargeSpinScheme[] = [];
 

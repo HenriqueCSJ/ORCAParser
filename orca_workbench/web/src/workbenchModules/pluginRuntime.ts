@@ -6,6 +6,7 @@ import type { BuiltinWorkbenchModuleId, WorkbenchModulePlugin, WorkbenchModuleRu
 export function defineWorkbenchModule(id: BuiltinWorkbenchModuleId, runtime: WorkbenchModuleRuntimeDefinition): WorkbenchModulePlugin {
   return {
     ...moduleManifest(id),
+    cacheCapabilities: true,
     ...runtime
   };
 }

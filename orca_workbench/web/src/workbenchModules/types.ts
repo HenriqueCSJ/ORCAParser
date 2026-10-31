@@ -92,6 +92,8 @@ export type WorkbenchModuleRenderProps = WorkbenchModuleContext & {
 // One plugin owns one scientist-facing workbench module: availability, evidence
 // count, and the renderer that turns parser-normalized data into a useful tool.
 export type WorkbenchModulePlugin = WorkbenchModuleManifestEntry & {
+  // Opt in only when count/availability depend solely on the immutable context.
+  cacheCapabilities?: boolean;
   count: (context: WorkbenchModuleContext) => number;
   isAvailable?: (context: WorkbenchModuleContext, count: number) => boolean;
   render: (props: WorkbenchModuleRenderProps) => ReactNode;

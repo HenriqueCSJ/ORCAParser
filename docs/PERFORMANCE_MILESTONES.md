@@ -179,10 +179,79 @@ Verification completed:
 - Whitespace check passed. The broad 659-pass/one-skip suite belongs to milestone
   2; milestone 3 reran the 233 relevant tests and complete real-data comparisons.
 
+## Milestone 4A — shared Workbench snapshot models
+
+Status: verified; a separate 4A checkpoint follows milestone 3. Scoped transport
+remains milestone 4B.
+
+Real CASSCF, TDDFT and frequency payloads were captured once from fresh M3
+parses, with complete canonical data matching the accepted parser controls.
+The browser harness reuses those private fixtures; it never reparses files.
+Baseline profiles showed repeated navigation/model work and construction of
+the closed developer audit. A profile run is separate from timing controls.
+
+The host explicitly publishes immutable response/job/selection/table/frame
+snapshots. A common weak-reference selector service shares pure synchronous
+models. Capabilities are evaluated once for each complete published context;
+legacy/dynamic extensions keep ordinary evaluation unless they explicitly opt
+in. Mutable standalone inputs recompute, failed builds retry, and no cache
+metadata enters scientific data or exports.
+
+Bond-order normalization is shared before projecting a selected coordinate
+frame. Distances share source/element identity and are deduplicated across
+definitions within a frame; unknown associations stay null. Population sources
+remain coordinate independent. CASSCF states/comparisons, NBO CMO lookups,
+transition-orbital models, table extraction and geometry frames reuse the
+corresponding published revisions. The existing shared spectral cache remains
+authoritative. The developer audit is deferred until opened and builds its
+common evidence corpus once.
+
+Before/after comparisons matched all 27 complete model outputs (nine projections
+per real fixture): source/coordinate bond models, population schemes, CASSCF
+states and exports, CMO lookup, module capabilities, audit manifest excluding
+generation time, and the shared spectral datasets. Eight new contract tests
+cover reuse, every dependency key, A/B/A, mutable callers, coordinate changes,
+error retry and legacy plugin opt-in. Broader CommonJS checks exposed imports
+after cache initialization; the imports were moved before initializers before
+acceptance.
+
+The new plain CJS real-payload browser harness records source-derived ready
+DOM, long tasks, CDP metrics, complete response byte sizes and optional CPU
+profiles. Three fresh contexts per case are used for timing controls, with
+profiles disabled. Vite development code and locally fulfilled real API bodies
+exclude parser, server encoding, compression and network latency. Source/data
+fixtures and reports remain outside Git. These controls do not establish
+scientific plot approval or universal loading latency.
+
+Final browser medians (milliseconds, three contexts per case):
+
+| Case | Load Overview before / after | Return to Overview before / after |
+| --- | --- | --- |
+| CASSCF | 727.2 / 523.0 | 170.0 / 60.3 |
+| TDDFT | 938.6 / 622.5 | 217.1 / 65.1 |
+| Frequencies | 641.8 / 490.7 | 177.9 / 60.5 (from Spectra) |
+
+Initial Overview was 23.5–33.7% faster; return medians were 64.5–70.0% lower
+(including the frequency return from Vibrations, 184.7 / 58.6 ms). Median
+return-phase long-task time fell to zero. CASSCF instrument opening improved
+692.6 / 422.6 ms. TDDFT/frequency Spectra opening improved modestly; Vibrations
+opening was essentially unchanged (234.2 / 233.6 ms). Complete response byte
+counts stayed equal, so these gains do not claim transport-size reduction.
+Reports: `m4a-ui-before-final.json`, `m4a-ui-after-final.json`,
+`m4a-ui-comparison.json`. Earlier failed/preliminary harness runs are excluded.
+
+Final checks: 23 model suites, 17 instrument UI suites and the production build
+passed, including eight new ownership/reuse contracts, deferred audit export
+and reopen, job-selection/cancellation/retry races, complete scientific exports
+and desktop/mobile workflows. All 27 model outputs matched after final fixes.
+The existing production bundle-size warning remains for milestone 8. The old
+8788 backend retained its jobs; its page/assets were checked against the new
+frontend build, without restarting or claiming adoption of backend changes.
+
 ## Next milestones
 
-4. Scoped result/table transport, inexpensive capability/navigation queries and
-   shared derived-model reuse. Profile the browser on large real payloads.
+4. Finish 4B: scoped result/table transport and inexpensive capability/catalog
+   loading. Substep 4A handles shared derived models and deferred audit work.
 5. Bounded, versioned canonical result cache, source-change validation,
    deduplicated in-flight requests, explicit ownership and session recovery.
 6. Isolated, memory-budgeted workers across independent files. Keep plugins

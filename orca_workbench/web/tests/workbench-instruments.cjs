@@ -2,6 +2,7 @@
 const {spawn}=require("node:child_process");
 const path=require("node:path");
 const models=[
+  "workbench-snapshot-models.cjs",
   "workbench-plugin-interface.cjs",
   "workbench-molecule-engine-contract.cjs",
   "workbench-volume-slice-model.cjs",
@@ -14,6 +15,7 @@ const models=[
   "workbench-conformers-model.cjs", "workbench-surface-scan-model.cjs", "workbench-charge-spin-mapping.cjs"
 ];
 const workflows=[
+  "workbench-snapshot-ui.cjs",
   "workbench-optimization-viewer-ui.cjs",
   "workbench-molecule-canvas-ui.cjs",
   "workbench-bond-viewer-ui.cjs", "workbench-spectra-ui.cjs", "workbench-vibrations-ui.cjs",

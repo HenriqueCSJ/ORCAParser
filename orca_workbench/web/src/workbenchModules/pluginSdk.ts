@@ -2,6 +2,8 @@
 export type * from "./types";
 export { WORKBENCH_INTERFACE_CONTRACT } from "./types";
 export type { WorkbenchPluginBundle } from "./pluginDiscovery";
+export { adoptPropertySnapshot, markWorkbenchSnapshot, isWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
+export { evaluateWorkbenchModule } from "./moduleCapabilities";
 export { WorkbenchPanel, WorkbenchToolbar, WorkbenchField, WorkbenchNotice } from "../modules/WorkbenchUi";
 export { DomainEmpty, TablePreview, ModuleAuditDrawer, SummaryField, Metric } from "../modules/ModulePanels";
 export { SpectraMasterWorkbench } from "../modules/SpectraMasterWorkbench";

@@ -1,4 +1,5 @@
 import type { TableDataset } from "../workbenchModules/types";
+import { isWorkbenchSnapshot, markWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
 import {
   BOHR_TO_ANGSTROM
 } from "../workbenchDomain";
@@ -14,7 +15,13 @@ export function isGeometryTable(table: TableDataset) {
   return /geometry|coordinate|cartesian/.test(context) && Boolean(getGeometryColumns(table));
 }
 
+const sharedGeometryAtoms = memoizeSnapshot((table: TableDataset) => markWorkbenchSnapshot(extractGeometryAtomsUncached(table)));
+
 export function extractGeometryAtoms(table: TableDataset): GeometryAtom[] {
+  return isWorkbenchSnapshot(table) ? sharedGeometryAtoms(table) : extractGeometryAtomsUncached(table);
+}
+
+function extractGeometryAtomsUncached(table: TableDataset): GeometryAtom[] {
   const columns = getGeometryColumns(table);
   if (!columns) {
     return [];

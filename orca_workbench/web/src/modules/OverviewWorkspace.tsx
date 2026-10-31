@@ -1,4 +1,6 @@
+import { useMemo, useState } from "react";
 import type { PropertiesResponse, WorkbenchJob } from "../api";
+import { evaluateWorkbenchModule } from "../workbenchModules/moduleCapabilities";
 import {
   buildOverviewPluginArchitectureManifest
 } from "../workbenchModules/pluginArchitecture";
@@ -33,9 +35,9 @@ export function OverviewWorkspace({ job, properties, visibleKeys, tables, domain
   tables: TableDataset[]; domains: DomainItem[]; plugins: WorkbenchModulePlugin[];
   onNavigate?: (view: DomainItem["id"]) => void;
 }) {
+  const [developerOpen, setDeveloperOpen] = useState(false);
   const summary = job.summary;
   const useful = domains.filter(domain => !["overview", "raw", "provenance", "exports", "tables"].includes(domain.id));
-  const architecture = buildOverviewPluginArchitectureManifest(plugins, { job, properties, visibleKeys, tables });
   return <div className="overview-workspace">
     <section className="overview-job-context">
       <h3>{summary?.method || "Method not reported"}{summary?.basis_set ? ` / ${summary.basis_set}` : ""}</h3>
@@ -57,7 +59,10 @@ export function OverviewWorkspace({ job, properties, visibleKeys, tables, domain
       {domains.filter(domain => ["tables", "provenance", "raw", "exports"].includes(domain.id)).map(domain => <button type="button" key={domain.id} onClick={() => onNavigate?.(domain.id)}>{domain.label}</button>)}
     </div><p className="quiet-text">Parsing status describes data extraction. Inspect convergence and method-specific diagnostics in the relevant analysis.</p></section>
     <details className="module-context-details"><summary>Source and parsed sections</summary><p>{job.path}</p><div className="property-chip-row">{visibleKeys.map(key => <span key={key}>{formatPropertyTitle(key)}</span>)}</div></details>
-    <details className="module-context-details developer-details"><summary>Developer information</summary><OverviewPluginArchitecturePanel manifest={architecture} /></details>
+    <details className="module-context-details developer-details" onToggle={event => setDeveloperOpen(event.currentTarget.open)}>
+      <summary>Developer information</summary>
+      {developerOpen && <OverviewArchitecture plugins={plugins} job={job} properties={properties} visibleKeys={visibleKeys} tables={tables} />}
+    </details>
   </div>;
 }
 
@@ -72,8 +77,7 @@ function buildOverviewModuleDigests(
   return plugins
     .filter((plugin) => plugin.id !== "overview")
     .map((plugin) => {
-      const count = plugin.count(context);
-      const available = plugin.isAvailable ? plugin.isAvailable(context, count) : count > 0;
+      const { count, available } = evaluateWorkbenchModule(plugin, context);
       return {
         id: plugin.id,
         label: plugin.label,
@@ -89,6 +93,12 @@ function buildOverviewModuleDigests(
         presentationCaution: plugin.presentation.scientistCaution
       };
     });
+}
+
+function OverviewArchitecture({ plugins, job, properties, visibleKeys, tables }: WorkbenchModuleContext & { plugins: WorkbenchModulePlugin[] }) {
+  const manifest = useMemo(() => buildOverviewPluginArchitectureManifest(plugins, { job, properties, visibleKeys, tables }),
+    [plugins, job, properties, visibleKeys, tables]);
+  return <OverviewPluginArchitecturePanel manifest={manifest} />;
 }
 
 function OverviewPluginArchitecturePanel({ manifest }: { manifest: OverviewPluginArchitectureManifest }) {

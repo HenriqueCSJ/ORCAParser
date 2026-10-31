@@ -116,6 +116,7 @@ export const WORKBENCH_PLUGIN = {
       auditSignal: "Result absent", scientistCaution: "Preserve the source context.",
       evidenceChecklist: ["normalized result"]
     },
+    cacheCapabilities: true,
     count: ({ visibleKeys }) => visibleKeys.includes("example") ? 1 : 0,
     render: ({ properties }) => <WorkbenchPanel title="Example result">
       <pre>{JSON.stringify(properties?.properties.example ?? null, null, 2)}</pre>
@@ -133,6 +134,37 @@ usable; the extension set is not partially registered. JavaScript syntax/import
 errors are still build errors.
 Discovered modules appear under Extensions and inherit search, collapsed
 navigation, the host frame and existing evidence/export bookkeeping.
+
+## Sharing published results
+
+The host adopts each successfully owned HTTP result as a read-only property
+snapshot. Jobs, selected-key arrays, extracted tables and geometry frames also
+carry explicit publication markers. Markers live in a WeakSet; they add no
+fields to parser data or exports. Publication covers nested dependencies. Make
+a new snapshot after an edit rather than changing published records in place.
+
+The SDK exports `adoptPropertySnapshot`, `markWorkbenchSnapshot`,
+`isWorkbenchSnapshot` and `memoizeSnapshot`. The latter is for synchronous pure
+derived models, keyed by every input reference. It uses weak references, reuses
+A/B/A snapshots, and retries a failed build. Promise-producing callbacks are
+rejected. Persistent artifacts and asynchronous request ownership use their
+separate service protocols.
+
+`cacheCapabilities: true` opts a plugin into shared `count`/`isAvailable` results
+across navigation, overview and audit consumers. Those callbacks must depend
+only on the supplied immutable context. Built-ins opt in through
+`defineWorkbenchModule`; extensions with omitted/false flags keep ordinary
+evaluation. Caching also requires published job, properties, selected keys and
+tables, so standalone mutable contexts continue to recompute.
+
+Reuse the owning model selectors. Spectral datasets already share one model
+across methods and instruments. Published bond-order sources now normalize
+printed values once, with coordinate projections keyed by their own immutable
+frames; incompatible source elements retain unknown distances. Population
+identities remain independent of coordinates. CASSCF states/comparisons and NBO
+CMO lookups reuse their published source revisions. Unpublished inputs retain
+standalone mutation compatibility. The closed developer audit is constructed
+when opened and still exports its complete source-scoped manifest.
 
 ## Verification and remaining migration
 

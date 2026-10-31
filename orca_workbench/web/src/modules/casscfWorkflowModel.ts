@@ -1,3 +1,4 @@
+import { isWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
 import { getArray, getRecord, isPlainObject, toNumber } from "./workbenchShared";
 import type { TableDataset } from "../workbenchModules/types";
 
@@ -79,7 +80,13 @@ function referenceLabel(stage: Record<string, unknown>, method: string) {
     : `${method} printed relative-energy reference (identity not supplied)`;
 }
 
+const sharedScientificStates = memoizeSnapshot((casscf: Record<string, unknown>) => buildCasscfScientificStatesUncached(casscf));
+
 export function buildCasscfScientificStates(casscf: Record<string, unknown>): CasscfScientificState[] {
+  return isWorkbenchSnapshot(casscf) ? sharedScientificStates(casscf) : buildCasscfScientificStatesUncached(casscf);
+}
+
+function buildCasscfScientificStatesUncached(casscf: Record<string, unknown>): CasscfScientificState[] {
   const output: CasscfScientificState[] = [];
   const blocks = records(casscf.state_blocks);
   const casRoots: Record<string, unknown>[] = blocks.length
