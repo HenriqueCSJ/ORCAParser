@@ -327,11 +327,108 @@ exports/audits. Re-run real-payload browser controls before claiming a user-
 visible loading gain. Parsing still has one file worker; isolated parallel
 files remain milestone 6.
 
+## Milestone 4B2 — catalog-first scientific views
+
+Status: verified client substep, checkpoint
+`checkpoint/performance-m4b2-20261031`. Generic table paging remains 4B3; the
+overall performance goal remains active.
+
+The client negotiates the catalog on the existing properties URL and retains
+complete-response compatibility with older backends. `PropertySession` owns one
+job activation/revision, shares overlapping pending sections, replaces property
+maps atomically and retains unchanged source references. Job/revision/retry
+generations hide old data immediately; aborted/late responses cannot publish
+into a new activation. There is no unbounded cross-job browser cache.
+
+Built-ins declare dependencies through optional plugin `dataScope` callbacks;
+undeclared legacy extensions retain complete-data behavior. Declarations use
+the actual shared column/path predicates. Overview and the inspector's section
+list use inventory metadata. Scientific callbacks defer until required sections
+are loaded. Complete JSON/CSV exports ensure selected data and recheck both
+activation and selection ownership before success or error publication. Full
+developer audits load the complete inventory. Supporting endpoints optionally
+check the same revision before/after preparation, retaining legacy shapes.
+
+Catalog table IDs and materialized references survive scope order/filtering.
+Bond/population/transition/spectral caches key their actual relevant sources,
+preserving reuse after unrelated section arrivals. The common spectral engine
+continues to own all spectral methods. Initial Spectra requests no longer load
+NBO solely for the closed legacy audit; opening that audit ensures NBO once.
+Local density/surface files remain independent of calculation-detail loading;
+pending density views receive no partial scientific context.
+
+The new browser scenarios found a real revision-refresh race: the old navigation
+fallback moved the user to Overview while a catalog refreshed. It now waits for
+the selected analysis's dependencies before deciding availability. A final
+adversarial export test also reproduced stale errors changing the message after
+selection changed; the error path now uses the same ownership check as success.
+Both fixes have passing regressions. Reopening audits reuses loaded sections.
+
+Verification: 156 targeted backend tests; 24 model suites (seven new scoped
+ownership/reuse contracts); all 18 UI suites in the broad run, followed by the
+expanded 17-case scoped suite after the final export-error guard; TypeScript and
+production build. Real-data checks matched all 27 complete M4A model projections,
+all 78 built-in declared-dependency count/availability cases and nine scoped
+bond/population/spectral outputs. The shared builders also leave all three
+complete input property trees unchanged. Existing CASSCF/CMO/root/spin/atom/unit,
+complete export, mobile and standalone workflows remain covered. These are
+software checks, not scientific artifact approval.
+
+Accepted quiet controls: `m4b2-ui-before-quiet.json` and
+`m4b2-ui-after-quiet.json`, three fresh Edge contexts per case; all 18 trials
+passed with zero page/console/request/protocol errors. The M4A control checkout's
+frontend is identical to 4B1's frontend. Responses are pre-stringified real
+fixture data; catalog/keys/revisions and actual UTF-8 body bytes are checked,
+rather than returning full results regardless of query. Earlier `*-final.json`
+controls predate the NBO dependency correction and are excluded from accepted
+measurements. Worker smoke measurements remain preliminary only. Earlier
+verified-window controls preceded the final export-error guard and showed CASSCF approximately
+flat; the final quiet window above remains authoritative. A subsequent before-
+checkpoint run overlapped archive/HTTP preparation and is excluded.
+
+| Case | Overview before / after | First analysis before / after | Median sum of timed Overview + first analysis |
+| --- | --- | --- | --- |
+| CASSCF | 390.4 / 293.7 ms | 407.5 / 613.0 ms | 812.3 / 920.2 ms (13.3% higher) |
+| TDDFT | 642.5 / 295.2 ms | 327.6 / 498.8 ms | 955.3 / 794.0 ms (16.9% lower) |
+| Frequencies | 496.5 / 305.2 ms | 254.9 / 284.0 ms | 753.8 / 599.9 ms (20.4% lower) |
+
+Overview is 24.8–54.1% faster in these frontend controls, with 97.4–99.5% less
+initial property-response data. The first analysis activation defers transfer and
+adaptation and is slower; this is not a universal navigation speedup. CASSCF's
+two-phase median is 13.3% higher in this final window: a remaining first-
+activation regression, not a completed speed improvement for that workflow.
+The sums are timed work in two separate phases, not continuous user wall time. They do not include source parsing, real network/compression, backend JSON
+encoding or the cold server catalog scan measured separately in 4B1.
+
+Total scenario body bytes: CASSCF 4,865,725 -> 4,082,580; TDDFT 8,602,591 ->
+3,824,641; frequencies 3,574,460 -> 184,929 (including its Vibrations visit).
+Actual first scientific scopes were casscf, tddft, and vibrations, respectively;
+frequency mode inspection fetched only its remaining geometry/setup sections.
+Every return to Overview used zero requests/bytes. Return medians nevertheless
+increased from 57–73 ms to 77–86 ms, with median long-task time still zero;
+retain this limitation for later rendering/retention work. First Vibrations
+activation was 230.0 / 288.4 ms. Do not add reductions across different baseline
+windows or claim every operation improved.
+
+Raw reports/comparison/verification and private protocol fixtures remain under
+the external performance directory. The existing large production bundle warning
+remains for milestone 8. Compiled frontend backups are external. The old 8788
+backend/jobs were preserved, with health/page/current assets checked; it uses the
+full-response compatibility path until a later controlled backend upgrade.
+
+Next: 4B3 must consume paged table transport in the general explorer while
+preserving global search/sort and complete exports. Large first-activation
+payloads, especially CASSCF, still need measured reduction without silently
+dropping scientific detail. Then continue canonical caching/ownership, isolated
+file workers, browser workers/rendering and lazy code.
+
 ## Next milestones
 
-4. Finish 4B2: consume the versioned scoped transport/catalog from verified
-   server substep 4B1, with cheap capabilities and race-safe client ownership.
-   Substep 4A handles shared derived models and deferred audit work.
+4. Finish 4B3: connect the general explorer to the versioned table pages while
+   retaining global search/sort and complete exports, and reduce large first-
+   activation transfers without dropping scientific detail. Verified 4B1/4B2
+   supply the server protocol, catalog-first views and client ownership; 4A
+   handles shared derived models and deferred audit work.
 5. Bounded, versioned canonical result cache, source-change validation,
    deduplicated in-flight requests, explicit ownership and session recovery.
 6. Isolated, memory-budgeted workers across independent files. Keep plugins

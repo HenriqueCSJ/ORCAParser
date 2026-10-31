@@ -1,8 +1,10 @@
 # Workbench property transport
 
-Milestone 4B1 supplies the server protocol. The frontend still uses its complete
-response until 4B2 adopts the catalog and scoped loading. Parser plugins remain
-the owners of scientific values; these projections never calculate quantities.
+Milestone 4B1 supplies the server protocol; 4B2 adopts catalog-first loading and
+complete section scopes in scientific views. Parser plugins remain the owners
+of scientific values; these projections never calculate quantities. The general
+table explorer still loads complete sections for its current global operations;
+client table paging remains required in substep 4B3.
 
 ## Negotiation and compatibility
 
@@ -65,6 +67,10 @@ checks. Each valid response is coherent with one publication, even if another
 publication occurs while HTTP encoding finishes. Clients must also guard their
 own job activation/selection generation and ignore late responses.
 
+The provenance and snapshots endpoints also accept optional `revision=R`.
+They check before and after preparation, returning 409 after replacement while
+retaining their exact default response shapes for legacy clients.
+
 Only `StoredJob.finish()` publishes results, increments revisions and invalidates
 the per-job catalog. Published data is read-only. A short metadata lock captures
 the result/revision/job anchor; a separate per-job lock deduplicates catalog
@@ -82,6 +88,44 @@ ordinal (`propertyKey:path:ordinal`), not the current scope/page ordinal.
 Serialization and cache rehydration must preserve nonnumeric object member order
 to retain existing table/column identities. Sorting canonical JSON is suitable
 for value comparisons, not for reconstructing an ordered live response.
+
+## Client publication and plugin requirements
+
+`PropertySession` owns one job activation and revision. The host validates the
+catalog's job/revision anchor, publishes an empty property map with the complete
+inventory, and loads declared module dependencies as needed. Overlapping requests
+share pending section promises. View changes retain those requests and loaded
+sections; job/revision changes abort the activation. A late response cannot
+publish into a newer activation. Each merge replaces the map and preserves
+unchanged source references. One activation is retained, not an unbounded cache
+of every opened job. Cross-activation canonical caching is a later milestone.
+
+`property_keys` and the catalog describe the complete inventory; `properties`
+contains sections already loaded. Modules declare their complete required keys
+through optional `dataScope` callbacks. Undeclared legacy extensions require
+complete data. Capabilities defer scientific callbacks while their dependencies
+are missing, using lightweight declared availability for navigation. Overview
+reads only the catalog/job summary. The inspector's selection list also uses the
+inventory. A scientific view waits until its declared sections are complete.
+Independent local density/surface files remain usable while calculation details
+load; the pending density workspace receives no partial scientific context.
+
+The host retries a revision conflict by refreshing the catalog once per selected
+job generation, keeps the selected analysis during that refresh, and exposes a
+manual retry after repeated conflicts. Supporting retries remain independent
+of scientific section loading. Complete JSON/CSV exports first ensure all selected
+sections, then recheck activation and selected-key identity before downloading.
+Developer audit preparation ensures the complete property inventory before
+mounting/exporting its manifest.
+The master Spectra view requests only sections contributing actual spectral
+datasets; its closed legacy electronic audit fetches available NBO data when
+opened and reuses it thereafter.
+
+Catalog descriptors preserve table IDs and materialized table references across
+section load order and selection changes. Bond/population/transition/spectral
+owners key their shared models by actual relevant source sections/tables, so an
+unrelated section arriving does not repeat their scientific adaptation. The
+existing common spectral engine and mutable standalone fallback remain intact.
 
 ## Reproduction
 

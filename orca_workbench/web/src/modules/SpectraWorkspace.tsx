@@ -743,11 +743,13 @@ const SVG_EXPORT_STYLE_PROPERTIES = [
 export function SpectraWorkspace({
   tables,
   properties,
-  visibleKeys
+  visibleKeys,
+  ensureProperties
 }: {
   tables: TableDataset[];
   properties: PropertiesResponse | null;
   visibleKeys: string[];
+  ensureProperties?: (keys: readonly string[]) => Promise<PropertiesResponse>;
 }) {
   const spectraTables = tables.filter(isElectronicSpectraTable);
   const spectralDatasets = useMemo(() => buildWorkbenchSpectralDatasets(properties, tables), [properties, tables]);
@@ -755,6 +757,10 @@ export function SpectraWorkspace({
   const masterFamily = spectralDatasets[0]?.family ?? "none";
   const [activeId, setActiveId] = useState("");
   const [legacyAuditOpen, setLegacyAuditOpen] = useState(false);
+  const [legacyAuditError, setLegacyAuditError] = useState("");
+  const [legacyAuditRetry, setLegacyAuditRetry] = useState(0);
+  const legacyAuditReady = !properties?.catalog?.property_keys.includes("nbo")
+    || Object.prototype.hasOwnProperty.call(properties.properties, "nbo");
   const activeTable = spectraTables.find((table) => table.id === activeId) ?? spectraTables[0] ?? null;
 
   useEffect(() => {
@@ -762,6 +768,14 @@ export function SpectraWorkspace({
       setActiveId(spectraTables[0].id);
     }
   }, [activeId, spectraTables]);
+  useEffect(() => {
+    let cancelled = false;
+    setLegacyAuditError("");
+    if (legacyAuditOpen && !legacyAuditReady && ensureProperties) {
+      void ensureProperties(["nbo"]).catch(error => { if (!cancelled) setLegacyAuditError(error instanceof Error ? error.message : String(error)); });
+    }
+    return () => { cancelled = true; };
+  }, [legacyAuditOpen, legacyAuditReady, ensureProperties, legacyAuditRetry]);
 
   if (!activeTable) {
     if (spectralDatasets.length) {
@@ -812,7 +826,11 @@ export function SpectraWorkspace({
             {spectraTables.map((table) => <option key={table.id} value={table.id}>{compactTableTitle(table.title)}</option>)}
           </select>
         </div>
-        {legacyAuditOpen && <>
+        {legacyAuditOpen && !legacyAuditReady && <div aria-busy={!legacyAuditError}>
+          <p>{legacyAuditError || "Loading orbital-character details for the electronic audit…"}</p>
+          {legacyAuditError && <button type="button" onClick={() => setLegacyAuditRetry(value => value + 1)}>Retry electronic audit</button>}
+        </div>}
+        {legacyAuditOpen && legacyAuditReady && <>
           <SpectrumWorkbenchPlot table={activeTable} spectrumTables={spectraTables} properties={properties} />
           <TablePreview table={activeTable} maxRows={25} />
         </>}

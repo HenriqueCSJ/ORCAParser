@@ -5,6 +5,7 @@ import {
   isSpectraTable
 } from "./moduleSelectors";
 import type { TableDataset } from "./types";
+import { isWorkbenchSnapshot, markWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
 
 export const SPECTRAL_DATASET_SCHEMA = "orca-workbench/spectral-dataset.v1" as const;
 export const SPECTRAL_DATASET_INVENTORY_SCHEMA = "orca-workbench/spectral-dataset-inventory.v1" as const;
@@ -250,8 +251,15 @@ function defaultFwhmReason(stickCount: number, unit: SpectralAxisUnit) {
 // same projection with navigation/counts and every instrument using that revision.
 const spectralSnapshotCache = new WeakMap<object, WeakMap<TableDataset[], SpectralDataset[]>>();
 const noPropertiesSnapshot = {};
+const spectralTableSequence = memoizeSnapshot((...tables: TableDataset[]) => markWorkbenchSnapshot(tables));
+const sharedSpectralSources = memoizeSnapshot((vibrations: Record<string, unknown> | null, tables: TableDataset[]) => [
+  ...buildElectronicSpectralDatasets(tables), ...buildVibrationalSpectralDatasets(vibrations)
+]);
 
 export function buildWorkbenchSpectralDatasets(properties: PropertiesResponse | null, tables: TableDataset[]) {
+  if (isWorkbenchSnapshot(properties) && isWorkbenchSnapshot(tables)) {
+    return sharedSpectralSources(getVibrationsObject(properties), spectralTableSequence(...tables.filter(isElectronicSpectraTable)));
+  }
   const key = properties ?? noPropertiesSnapshot;
   let tablesCache = spectralSnapshotCache.get(key);
   if (!tablesCache) {

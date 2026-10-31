@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { PropertiesResponse, WorkbenchJob } from "../api";
 import { evaluateWorkbenchModule } from "../workbenchModules/moduleCapabilities";
 import {
@@ -30,18 +30,32 @@ import {
   shortValue
 } from "./workbenchShared";
 
-export function OverviewWorkspace({ job, properties, visibleKeys, tables, domains, plugins, onNavigate }: {
+export function OverviewWorkspace({ job, properties, visibleKeys, tables, domains, plugins, onNavigate, ensureProperties }: {
   job: WorkbenchJob; properties: PropertiesResponse | null; visibleKeys: string[];
   tables: TableDataset[]; domains: DomainItem[]; plugins: WorkbenchModulePlugin[];
   onNavigate?: (view: DomainItem["id"]) => void;
+  ensureProperties?: (keys: readonly string[]) => Promise<PropertiesResponse>;
 }) {
   const [developerOpen, setDeveloperOpen] = useState(false);
+  const [auditError, setAuditError] = useState("");
+  const [auditRetry, setAuditRetry] = useState(0);
+  const auditReady = !properties?.catalog || properties.property_keys.every(key => Object.prototype.hasOwnProperty.call(properties.properties, key));
+  useEffect(() => {
+    let cancelled = false;
+    setAuditError("");
+    if (developerOpen && !auditReady && ensureProperties && properties) {
+      void ensureProperties(properties.property_keys).catch(error => {
+        if (!cancelled) setAuditError(error instanceof Error ? error.message : String(error));
+      });
+    }
+    return () => { cancelled = true; };
+  }, [developerOpen, auditReady, ensureProperties, auditRetry]);
   const summary = job.summary;
   const useful = domains.filter(domain => !["overview", "raw", "provenance", "exports", "tables"].includes(domain.id));
   return <div className="overview-workspace">
     <section className="overview-job-context">
       <h3>{summary?.method || "Method not reported"}{summary?.basis_set ? ` / ${summary.basis_set}` : ""}</h3>
-      <p className="quiet-text">{summary?.calculation_type || "ORCA calculation"} · {properties?.property_keys.length ?? 0} parsed sections · {tables.length} data tables</p>
+      <p className="quiet-text">{summary?.calculation_type || "ORCA calculation"} · {properties?.property_keys.length ?? 0} parsed sections · {properties?.catalog?.tables.filter(table => visibleKeys.includes(table.propertyKey)).length ?? tables.length} data tables</p>
       <div className="summary-band">
         {summary?.energy_Eh != null && <SummaryField label="Total energy" value={formatNumber(summary.energy_Eh, 10, " Eh")} />}
         {summary?.homo_lumo_gap_eV != null && <SummaryField label="Orbital gap" value={formatNumber(summary.homo_lumo_gap_eV, 4, " eV")} />}
@@ -61,7 +75,8 @@ export function OverviewWorkspace({ job, properties, visibleKeys, tables, domain
     <details className="module-context-details"><summary>Source and parsed sections</summary><p>{job.path}</p><div className="property-chip-row">{visibleKeys.map(key => <span key={key}>{formatPropertyTitle(key)}</span>)}</div></details>
     <details className="module-context-details developer-details" onToggle={event => setDeveloperOpen(event.currentTarget.open)}>
       <summary>Developer information</summary>
-      {developerOpen && <OverviewArchitecture plugins={plugins} job={job} properties={properties} visibleKeys={visibleKeys} tables={tables} />}
+      {developerOpen && (auditReady ? <OverviewArchitecture plugins={plugins} job={job} properties={properties} visibleKeys={visibleKeys} tables={tables} />
+        : <div aria-busy={!auditError}><p>{auditError || "Preparing complete module audit…"}</p>{auditError && <button type="button" onClick={() => setAuditRetry(value => value + 1)}>Retry module audit</button>}</div>)}
     </details>
   </div>;
 }

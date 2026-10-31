@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { isWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
+import { isWorkbenchSnapshot, markWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
+import { sourceSnapshotSelector } from "../workbenchModules/sourceSnapshot";
 
 import type { PropertiesResponse } from "../api";
 import type {
@@ -971,13 +972,14 @@ export function countChargeSpinWorkbenchPanels(properties: PropertiesResponse | 
   return chargeCount + spinCount + Number(comparisons.length > 0);
 }
 
-const noPopulationTables: TableDataset[] = [];
+const populationSourceSnapshot = sourceSnapshotSelector(["final_snapshot", "mulliken", "loewdin", "hirshfeld", "mbis", "chelpg", "nbo"]);
+const populationTableSequence = memoizeSnapshot((...tables: TableDataset[]) => markWorkbenchSnapshot(tables));
 const sharedPopulationSchemes = memoizeSnapshot((properties: PropertiesResponse, tables: TableDataset[]) =>
   buildChargeSpinSchemesUncached(properties, tables));
 
 export function buildChargeSpinSchemes(properties: PropertiesResponse | null, tables: TableDataset[], _atoms: GeometryAtom[] = []): ChargeSpinScheme[] {
   return isWorkbenchSnapshot(properties) && (!tables.length || isWorkbenchSnapshot(tables))
-    ? sharedPopulationSchemes(properties, tables.length ? tables : noPopulationTables)
+    ? sharedPopulationSchemes(populationSourceSnapshot(properties), populationTableSequence(...tables.filter(isPopulationTable)))
     : buildChargeSpinSchemesUncached(properties, tables);
 }
 

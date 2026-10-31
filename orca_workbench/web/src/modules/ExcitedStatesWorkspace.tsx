@@ -1,4 +1,5 @@
 import { isWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
+import { sourceSnapshotSelector } from "../workbenchModules/sourceSnapshot";
 import { useEffect, useMemo, useState } from "react";
 import type { PropertiesResponse } from "../api";
 import { DomainWorkspace } from "./DataWorkspaces";
@@ -1886,10 +1887,11 @@ function buildExcitedNtoPairs(rows: unknown[]): ExcitedNtoPairPoint[] {
     .sort((a, b) => (b.occupation ?? 0) - (a.occupation ?? 0));
 }
 
+const transitionSourceSnapshot = sourceSnapshotSelector(["tddft", "eom_steom"]);
 const sharedTransitionStates = memoizeSnapshot((properties: PropertiesResponse) => buildTransitionOrbitalStatePointsUncached(properties));
 
 function buildTransitionOrbitalStatePoints(properties: PropertiesResponse | null): TransitionOrbitalStatePoint[] {
-  return isWorkbenchSnapshot(properties) ? sharedTransitionStates(properties) : buildTransitionOrbitalStatePointsUncached(properties);
+  return isWorkbenchSnapshot(properties) ? sharedTransitionStates(transitionSourceSnapshot(properties)) : buildTransitionOrbitalStatePointsUncached(properties);
 }
 
 function buildTransitionOrbitalStatePointsUncached(properties: PropertiesResponse | null): TransitionOrbitalStatePoint[] {

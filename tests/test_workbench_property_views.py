@@ -304,3 +304,34 @@ def test_scoped_http_request_rechecks_revision_after_a_replaced_inflight_build(a
     assert response.status_code == 409
     assert "properties" not in response.json()
     assert job.property_index().revision == 2
+
+
+def test_supporting_routes_optionally_check_the_same_result_revision(api):
+    client, job = api
+    for endpoint in ("provenance", "snapshots"):
+        ordinary = client.get(f"/api/jobs/a/{endpoint}")
+        scoped = client.get(f"/api/jobs/a/{endpoint}", params={"revision": 1})
+        assert ordinary.status_code == scoped.status_code == 200
+        assert ordinary.json() == scoped.json()
+    job.finish(result("b"))
+    for endpoint in ("provenance", "snapshots"):
+        assert client.get(f"/api/jobs/a/{endpoint}", params={"revision": 1}).status_code == 409
+        assert client.get(f"/api/jobs/a/{endpoint}", params={"revision": 2}).status_code == 200
+
+
+def test_supporting_revision_check_rejects_replacement_during_preparation(api, monkeypatch):
+    client, job = api
+    original = server.build_provenance_text
+    entered, release = threading.Event(), threading.Event()
+    def build(data):
+        if data["source_file"] == "a":
+            entered.set()
+            assert release.wait(5)
+        return original(data)
+    monkeypatch.setattr(server, "build_provenance_text", build)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(client.get, "/api/jobs/a/provenance", params={"revision": 1})
+        assert entered.wait(5)
+        job.finish(result("b"))
+        release.set()
+        assert pending.result(5).status_code == 409

@@ -5,14 +5,16 @@ import { normalizeBondOrderSymbol } from "./moleculeAtomIndexing";
 import { distanceBetweenAtoms } from "./moleculeConnectivity";
 import { firstNumber, formatNullableNumber, getArray, getRecord, isPlainObject, toNumber } from "./workbenchShared";
 import { getNboObject } from "../workbenchModules/moduleSelectors";
+import { sourceSnapshotSelector } from "../workbenchModules/sourceSnapshot";
 
 const noBondCoordinates: GeometryAtom[] = [];
+const bondSourceSnapshot = sourceSnapshotSelector(["mayer", "final_snapshot", "nbo"]);
 const sharedBondSources = memoizeSnapshot((properties: PropertiesResponse) => buildBondOrderSourcesUncached(properties, noBondCoordinates));
 const sharedCoordinateProjection = memoizeSnapshot((sources: BondOrderSource[], atoms: GeometryAtom[]) => projectBondCoordinates(sources, atoms));
 
 export function buildBondOrderSources(properties: PropertiesResponse | null, atoms: GeometryAtom[]) {
   if (!isWorkbenchSnapshot(properties)) return buildBondOrderSourcesUncached(properties, atoms);
-  const sources = sharedBondSources(properties);
+  const sources = sharedBondSources(bondSourceSnapshot(properties));
   if (!atoms.length) return sources;
   return isWorkbenchSnapshot(atoms) ? sharedCoordinateProjection(sources, atoms) : projectBondCoordinates(sources, atoms);
 }

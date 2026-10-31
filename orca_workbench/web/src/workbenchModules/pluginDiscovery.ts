@@ -36,6 +36,7 @@ export function discoverWorkbenchPlugins(
             plugin.presentation.auditSignal, plugin.presentation.scientistCaution].every(value => typeof value === "string")
           || typeof plugin.count !== "function" || typeof plugin.render !== "function"
           || (plugin.cacheCapabilities !== undefined && typeof plugin.cacheCapabilities !== "boolean")
+          || (plugin.dataScope !== undefined && typeof plugin.dataScope !== "function")
           || (plugin.isAvailable !== undefined && typeof plugin.isAvailable !== "function")) {
         throw new Error(`${source}: invalid Workbench module contract.`);
       }

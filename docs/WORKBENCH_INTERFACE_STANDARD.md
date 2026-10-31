@@ -117,6 +117,10 @@ export const WORKBENCH_PLUGIN = {
       evidenceChecklist: ["normalized result"]
     },
     cacheCapabilities: true,
+    dataScope: ({ catalog, visibleKeys }) => ({
+      keys: catalog.property_keys.filter(key => key === "example"),
+      available: visibleKeys.includes("example")
+    }),
     count: ({ visibleKeys }) => visibleKeys.includes("example") ? 1 : 0,
     render: ({ properties }) => <WorkbenchPanel title="Example result">
       <pre>{JSON.stringify(properties?.properties.example ?? null, null, 2)}</pre>
@@ -167,6 +171,30 @@ standalone mutation compatibility. The closed developer audit is constructed
 when opened and still exports its complete source-scoped manifest.
 
 ## Verification and remaining migration
+
+For scoped loading, optionally declare `dataScope({catalog, job, visibleKeys})`
+returning `{keys, available}`. Declare every section used by count, availability,
+rendering and module exports, including indirect shared-model dependencies.
+Use catalog field/column metadata and existing owner predicates for inexpensive
+availability; do not build scientific models just for navigation. A module
+without this callback retains complete-data behavior. Discovery validates an
+optional callback and reports incompatible definitions through the existing
+interface contract.
+
+With a catalog response, `properties.property_keys` is the complete inventory
+and `properties.properties` contains loaded sections. The host waits for the
+active module's requirements, and defers count/availability callbacks until those
+requirements are loaded. The shared capability result can carry `pending: true`;
+its deferred count is not a scientific zero. Built-in declarations reuse the
+actual table-column/path predicates, including the common spectral owner for
+every electronic method. Do not split spectrum engines by parser section.
+
+The optional render callback `ensureProperties(keys)` resolves complete sections
+from the current activation. Full audits and exports use it before reading
+otherwise-unloaded data. Do not fill a published map in place. Replace the wrapper
+and retain unchanged section references. Derived owners should key actual source
+sections/tables, rather than the changing aggregate wrapper. See
+`WORKBENCH_PROPERTY_VIEWS.md` for revisions, cancellation and compatibility.
 
 Run `npm run test:plugin-interface`, `npm run test:instrument-models`,
 `npm run test:instrument-ui` and `npm run build` from `orca_workbench/web`.

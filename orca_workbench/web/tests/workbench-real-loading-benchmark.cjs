@@ -66,7 +66,70 @@ function fixture(name, directory) {
   if (data.properties.properties.casscf) instruments.push("multireference");
   if (data.properties.properties.tddft || data.properties.properties.vibrations) instruments.push("spectra");
   if (data.properties.properties.vibrations) instruments.push("vibrations");
-  return { name, file, job, sectionCount: data.properties.property_keys.length, responses, instruments };
+  assert.equal(data.catalog?.schema, "orca-workbench/property-catalog.v1", `${file}: catalog fixture required`);
+  assert.equal(data.catalog.revision, job.result_revision, `${file}: incoherent fixture revision`);
+  assert.deepEqual(data.catalog.property_keys, data.properties.property_keys, `${file}: catalog inventory differs`);
+  assert.deepEqual(data.scope_keys?.overview, [], `${file}: overview must remain catalog-only`);
+  const catalogBody = JSON.stringify(data.catalog);
+  const catalog = { body: catalogBody, bytes: Buffer.byteLength(catalogBody) };
+  const scopes = {};
+  const loaded = new Set();
+  // Prepare only the missing-key combinations encountered in the fixed sequence.
+  // Never serialize a scientific section inside a measured request handler.
+  for (const moduleId of ["overview", ...instruments]) {
+    const required = data.scope_keys[moduleId];
+    assert.ok(Array.isArray(required), `${file}: missing declared ${moduleId} requirements`);
+    const missing = required.filter(key => !loaded.has(key));
+    missing.forEach(key => assert.ok(data.catalog.property_keys.includes(key), `${file}: unavailable scoped key ${key}`));
+    if (missing.length) {
+      const keys = data.catalog.property_keys.filter(key => missing.includes(key));
+      const properties = Object.fromEntries(keys.map(key => [key, data.properties.properties[key]]));
+      const body = JSON.stringify({ ...data.properties, schema: "orca-workbench/property-scope.v1",
+        revision: data.catalog.revision, property_keys: keys, properties });
+      scopes[JSON.stringify([...keys].sort())] = { body, bytes: Buffer.byteLength(body), keys };
+      keys.forEach(key => loaded.add(key));
+    }
+  }
+  return { name, file, job, sectionCount: data.properties.property_keys.length, responses, instruments,
+    catalog, scopes, revision: data.catalog.revision, scopeKeys: data.scope_keys };
+}
+
+function chooseResponse(selected, request) {
+  const url = new URL(request.url());
+  const pathname = url.pathname;
+  const header = request.headers()["x-workbench-view"];
+  const queryView = url.searchParams.get("view");
+  const keys = url.searchParams.getAll("keys");
+  const revision = url.searchParams.get("revision");
+  const view = queryView || header || (keys.length ? "scope" : "full");
+  if (header && queryView && header !== queryView) throw new Error("Conflicting header/query views");
+  if (pathname.endsWith("/properties")) {
+    assert.equal(pathname, `/api/jobs/${selected.job.id}/properties`, "Unexpected property job identity");
+    assert.equal(request.method(), "GET", "Properties require GET");
+    for (const key of url.searchParams.keys()) assert.ok(["view", "revision", "keys"].includes(key), `Unexpected property parameter ${key}`);
+    if (view === "catalog") {
+      assert.equal(keys.length, 0, "Catalog request included section keys");
+      if (revision !== null) assert.equal(revision, String(selected.revision), "Catalog revision mismatch");
+      return { response: selected.catalog, view, keys, revision };
+    }
+    if (view === "scope") {
+      assert.equal(revision, String(selected.revision), "Scoped request needs the exact catalog revision");
+      assert.ok(keys.length, "Empty scope was not prepared for this navigation sequence");
+      assert.equal(new Set(keys).size, keys.length, "Duplicate scope keys");
+      const response = selected.scopes[JSON.stringify([...keys].sort())];
+      assert.ok(response, `Unprepared scoped request: ${keys.join(",")}`);
+      return { response, view, keys, revision };
+    }
+    assert.equal(view, "full", `Unsupported benchmark property view ${view}`);
+    assert.equal(keys.length, 0, "Full response requested with scoped keys");
+    assert.equal(revision, null, "Unexpected versioned full request");
+  } else if (pathname.endsWith("/provenance") || pathname.endsWith("/snapshots")) {
+    if (revision !== null) assert.equal(revision, String(selected.revision), "Supporting revision mismatch");
+    assert.deepEqual([...url.searchParams.keys()].filter(key => key !== "revision"), [], "Unexpected supporting parameters");
+  }
+  const response = selected.responses[pathname];
+  assert.ok(response, `Unmocked benchmark endpoint ${pathname}`);
+  return { response, view: pathname.endsWith("/properties") ? view : null, keys, revision };
 }
 
 async function metrics(cdp) {
@@ -111,7 +174,8 @@ async function ready(page, selected, moduleId) {
   }
 }
 
-async function phase(page, cdp, selected, name, button, moduleId, profileDir, trial) {
+async function phase(page, cdp, selected, name, button, moduleId, profileDir, trial, transport) {
+  transport.phase = name;
   const before = await metrics(cdp);
   await page.evaluate(() => {
     window.__realBenchmark.clickStart = null;
@@ -145,6 +209,7 @@ async function phase(page, cdp, selected, name, button, moduleId, profileDir, tr
     }
   }
   const after = await metrics(cdp);
+  transport.phase = null;
   result.cdp = { before, after, delta: Object.fromEntries(METRICS.filter(key => key in after && key in before)
     .map(key => [key, after[key] - before[key]])) };
   return { name, module: moduleId, ...result };
@@ -154,6 +219,7 @@ async function runTrial(browser, url, selected, trial, profileDir) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
   const result = { case: selected.name, trial, status: "running", page_errors: [], console_errors: [],
     request_failures: [], unexpected_api_requests: [], api_responses: [], phases: [] };
+  const transport = { phase: null };
   let cdp;
   try {
     await context.addInitScript(() => {
@@ -178,15 +244,21 @@ async function runTrial(browser, url, selected, trial, profileDir) {
     page.on("requestfailed", request => result.request_failures.push({ url: request.url(), error: request.failure()?.errorText }));
     await context.route("**/api/**", async route => {
       const request = route.request();
-      const pathname = new URL(request.url()).pathname;
-      const response = selected.responses[pathname];
-      if (!response) {
-        result.unexpected_api_requests.push({ path: pathname, method: request.method() });
-        await route.fulfill({ status: 501, contentType: "application/json", body: '{"detail":"Unmocked benchmark endpoint"}' });
-        return;
+      const url = new URL(request.url());
+      const entry = { path: url.pathname, query: url.search, method: request.method(),
+        header_view: request.headers()["x-workbench-view"] || null, query_view: url.searchParams.get("view"),
+        keys: url.searchParams.getAll("keys"), revision: url.searchParams.get("revision"), phase: transport.phase };
+      result.api_responses.push(entry);
+      try {
+        const { response, view } = chooseResponse(selected, request);
+        Object.assign(entry, { status: 200, view, uncompressed_body_bytes: response.bytes });
+        await route.fulfill({ status: 200, contentType: "application/json", body: response.body });
+      } catch (error) {
+        result.unexpected_api_requests.push({ ...entry, error: String(error) });
+        const body = JSON.stringify({ detail: String(error) });
+        Object.assign(entry, { status: 501, uncompressed_body_bytes: Buffer.byteLength(body) });
+        await route.fulfill({ status: 501, contentType: "application/json", body });
       }
-      await route.fulfill({ status: 200, contentType: "application/json", body: response.body });
-      result.api_responses.push({ path: pathname, method: request.method(), uncompressed_body_bytes: response.bytes });
     });
     cdp = await context.newCDPSession(page);
     await cdp.send("Performance.enable");
@@ -206,14 +278,14 @@ async function runTrial(browser, url, selected, trial, profileDir) {
     } finally { page.off("pageerror", failBootstrap); }
     result.long_tasks_supported = await page.evaluate(() => window.__realBenchmark.supported);
     result.phases.push(await phase(page, cdp, selected, "load-overview",
-      page.getByRole("button", { name: "Load samples", exact: true }), "overview", profileDir, trial));
+      page.getByRole("button", { name: "Load samples", exact: true }), "overview", profileDir, trial, transport));
     for (const instrument of selected.instruments) {
       const labels = { multireference: "CASSCF / NEVPT2", spectra: "Spectra", vibrations: "Vibrations" };
       const nav = page.getByRole("navigation", { name: "Workbench views", exact: true });
       result.phases.push(await phase(page, cdp, selected, `open-${instrument}`,
-        nav.getByRole("button", { name: labels[instrument], exact: true }), instrument, profileDir, trial));
+        nav.getByRole("button", { name: labels[instrument], exact: true }), instrument, profileDir, trial, transport));
       result.phases.push(await phase(page, cdp, selected, `return-overview-from-${instrument}`,
-        nav.getByRole("button", { name: "Overview", exact: true }), "overview", profileDir, trial));
+        nav.getByRole("button", { name: "Overview", exact: true }), "overview", profileDir, trial, transport));
     }
     result.total_api_response_bytes = result.api_responses.reduce((sum, item) => sum + item.uncompressed_body_bytes, 0);
     assert.deepEqual(result.page_errors, [], "Browser page error");
@@ -225,6 +297,12 @@ async function runTrial(browser, url, selected, trial, profileDir) {
     result.status = "failed";
     result.error = String(error.stack || error);
   } finally {
+    for (const phase of result.phases) {
+      phase.api_request_count = result.api_responses.filter(request => request.phase === phase.name).length;
+      phase.api_response_bytes = result.api_responses.filter(request => request.phase === phase.name)
+        .reduce((sum, request) => sum + (request.uncompressed_body_bytes || 0), 0);
+    }
+    result.total_api_response_bytes = result.api_responses.reduce((sum, request) => sum + (request.uncompressed_body_bytes || 0), 0);
     if (cdp) await cdp.detach().catch(() => {});
     await context.close();
   }
@@ -276,12 +354,13 @@ async function main() {
     harness: __filename, browser_channel: process.env.WORKBENCH_BROWSER_CHANNEL || "msedge",
     viewport: { width: 1280, height: 900 }, cpu_profiling: Boolean(args["profile-dir"]), cpu_sampling_interval_us: 1000,
     host: { platform: process.platform, arch: process.arch, logical_cpus: os.cpus().length, node: process.version },
-    scenario: "Full real API payloads, pre-stringified, local route fulfillment, one parsed job per isolated browser context",
+    scenario: "Real complete legacy payload or negotiated catalog plus exact scoped payloads, pre-stringified; local route fulfillment, one parsed job per isolated context",
     timing: "Browser capture-phase click to source-derived ready DOM plus two animation frames; bootstrap/navigation excluded",
     limits: ["Vite development build; shared Vite server/process and browser, fresh browser context per trial",
       "First trial can include Vite transforms; no warmup or sample exclusion is performed",
       "API route mocks exclude parser, backend storage, network latency, compression, and server JSON encoding",
       "Response bytes are exact UTF-8 JSON body sizes, not network transfer sizes",
+      "Per-phase bytes group requests initiated during that phase; requests outside phases remain in trial totals",
       "Long-task observer reports tasks >=50 ms, including any task overlapping a phase boundary",
       "CDP time metrics are seconds; heap metrics are bytes; delta heap is not retained allocation",
       "Optional CPU profiles include readiness/protocol overhead and add sampling cost; compare profiled runs separately",
@@ -290,6 +369,8 @@ async function main() {
     dependency_root: dependencies, vite_cache_dir: cacheDir,
     fixtures: selected.map(item => ({ name: item.name, file: item.file, job_name: item.job.name,
       parsed_sections: item.sectionCount, instruments: item.instruments,
+      revision: item.revision, scope_keys: item.scopeKeys, catalog_body_bytes: item.catalog.bytes,
+      prepared_scope_body_bytes: Object.fromEntries(Object.entries(item.scopes).map(([keys, value]) => [keys, value.bytes])),
       response_body_bytes: Object.fromEntries(Object.entries(item.responses).map(([url, value]) => [url, value.bytes])) })),
     trials: [], summaries: []
   };

@@ -58,6 +58,7 @@ export type WorkbenchSummary = {
 };
 
 export type WorkbenchJob = {
+  result_revision?: number;
   progress?: { stage: string; message: string; elapsed_seconds: number };
   id: string;
   batch_id: string;
@@ -90,6 +91,34 @@ export type SnapshotResponse = {
 export type PropertiesResponse = {
   property_keys: string[];
   properties: Record<string, unknown>;
+  retained_backend_sections?: string[];
+  retained_backend_note?: string;
+  // Inventory is complete; properties contains only sections already loaded.
+  catalog?: PropertyCatalog;
+};
+
+export type PropertyTableDescriptor = {
+  id: string; propertyKey: string; path: string; segments: string[];
+  columns: string[]; row_count: number; all_rows_are_objects: boolean;
+};
+export type PropertyCatalog = {
+  schema: "orca-workbench/property-catalog.v1";
+  revision: number;
+  job: WorkbenchJob;
+  property_keys: string[];
+  sections: Array<{key: string; kind: "object" | "array" | "scalar"; fields: string[]}>;
+  tables: PropertyTableDescriptor[];
+  retained_backend_sections?: string[];
+  retained_backend_note?: string;
+};
+export type PropertyScope = PropertiesResponse & {
+  schema: "orca-workbench/property-scope.v1";
+  revision: number;
+};
+export type PropertyTablePage = {
+  schema: "orca-workbench/property-table.v1"; revision: number;
+  table: PropertyTableDescriptor; offset: number; limit: number; total_rows: number;
+  source_rows: number[]; rows: Record<string, unknown>[];
 };
 
 export type GeometryRendererStatus = {
@@ -235,17 +264,21 @@ export type MoleculeGraphResponse = {
   error?: string | null;
 };
 
+export class WorkbenchHttpError extends Error {
+  constructor(public readonly status: number, message: string) { super(message); }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
+    ...init,
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {})
-    },
-    ...init
+    }
   });
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new WorkbenchHttpError(response.status, text || response.statusText);
   }
   return (await response.json()) as T;
 }
@@ -303,16 +336,31 @@ export function getBatch(batchId: string, signal?: AbortSignal) {
   return request<WorkbenchBatch>(`/api/batches/${batchId}`, { signal });
 }
 
-export function getProvenance(jobId: string, signal?: AbortSignal) {
-  return request<ProvenanceResponse>(`/api/jobs/${jobId}/provenance`, { signal });
+export function getProvenance(jobId: string, signal?: AbortSignal, revision?: number) {
+  return request<ProvenanceResponse>(`/api/jobs/${jobId}/provenance${revision === undefined ? "" : `?revision=${revision}`}`, { signal });
 }
 
-export function getSnapshots(jobId: string, signal?: AbortSignal) {
-  return request<SnapshotResponse>(`/api/jobs/${jobId}/snapshots`, { signal });
+export function getSnapshots(jobId: string, signal?: AbortSignal, revision?: number) {
+  return request<SnapshotResponse>(`/api/jobs/${jobId}/snapshots${revision === undefined ? "" : `?revision=${revision}`}`, { signal });
 }
 
 export function getProperties(jobId: string, signal?: AbortSignal) {
   return request<PropertiesResponse>(`/api/jobs/${jobId}/properties`, { signal });
+}
+
+export function getPropertyCatalog(jobId: string, signal?: AbortSignal) {
+  return request<PropertyCatalog | PropertiesResponse>(`/api/jobs/${jobId}/properties`, {
+    signal, headers: { "X-Workbench-View": "catalog" }
+  });
+}
+export function getPropertyScope(jobId: string, revision: number, keys: string[], signal?: AbortSignal) {
+  const query = new URLSearchParams({view: "scope", revision: String(revision)});
+  keys.forEach(key => query.append("keys", key));
+  return request<PropertyScope>(`/api/jobs/${jobId}/properties?${query}`, {signal});
+}
+export function getPropertyTable(jobId: string, revision: number, table: string, offset = 0, limit = 200, signal?: AbortSignal) {
+  const query = new URLSearchParams({table, revision: String(revision), offset: String(offset), limit: String(limit)});
+  return request<PropertyTablePage>(`/api/jobs/${jobId}/properties?${query}`, {signal});
 }
 
 export function renderGeometry(jobId: string, options: GeometryRenderOptions) {

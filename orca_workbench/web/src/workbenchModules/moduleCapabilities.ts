@@ -1,9 +1,12 @@
 import type { WorkbenchModuleContext, WorkbenchModulePlugin } from "./types";
 import { isWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
+import { moduleDataState } from "./moduleLoading";
 
-export type WorkbenchModuleCapability = Readonly<{ count: number; available: boolean }>;
+export type WorkbenchModuleCapability = Readonly<{ count: number; available: boolean; pending?: boolean }>;
 
 function compute(plugin: WorkbenchModulePlugin, context: WorkbenchModuleContext): WorkbenchModuleCapability {
+  const loading = moduleDataState(plugin, context);
+  if (!loading.ready) return Object.freeze({count: 0, available: loading.available, pending: true});
   const count = plugin.count(context);
   return Object.freeze({ count, available: plugin.isAvailable ? plugin.isAvailable(context, count) : count > 0 });
 }

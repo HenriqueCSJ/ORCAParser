@@ -230,7 +230,8 @@ export function WorkspaceContent({
   comparisonPath,
   exportOptions,
   plugins,
-  onNavigate
+  onNavigate,
+  ensureProperties
 }: {
   activeView: WorkspaceView;
   job: WorkbenchJob | null;
@@ -245,6 +246,7 @@ export function WorkspaceContent({
   exportOptions: ExportOptions;
   plugins: WorkbenchModulePlugin[];
   onNavigate?: (view: WorkspaceView) => void;
+  ensureProperties?: (keys: readonly string[]) => Promise<PropertiesResponse>;
 }) {
   if (!job && activeView !== "density") {
     return <WelcomeCanvas />;
@@ -264,6 +266,7 @@ export function WorkspaceContent({
         <div className="module-workspace-body">
           {modulePlugin.render({
             onNavigate,
+            ensureProperties,
             job,
             properties,
             visibleKeys,

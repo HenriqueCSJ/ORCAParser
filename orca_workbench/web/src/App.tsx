@@ -1,5 +1,5 @@
-import { Fragment, ReactNode, CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent as ReactSyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
-import { adoptPropertySnapshot, markWorkbenchSnapshot } from "./workbenchModules/snapshotMemo";
+import { Fragment, ReactNode, CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent as ReactSyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { markWorkbenchSnapshot } from "./workbenchModules/snapshotMemo";
 import {
   DiscoveredFile,
   ExportOptions,
@@ -14,7 +14,8 @@ import {
   getBatch,
   getHealth,
   getPluginOptions,
-  getProperties,
+  getPropertyCatalog,
+  WorkbenchHttpError,
   getProvenance,
   getSampleFiles,
   getSnapshots,
@@ -265,6 +266,8 @@ import {
   getPopulationColumns
 } from "./workbenchModules/moduleSelectors";
 import type { TableDataset } from "./workbenchModules/types";
+import { PropertySession } from "./workbenchModules/propertySession";
+import { moduleDataState } from "./workbenchModules/moduleLoading";
 import {
   defaultExportOptions,
   FREE_ELECTRON_G,
@@ -398,7 +401,7 @@ import type {
 
 
 const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
-  renderOverview: ({ job, properties, visibleKeys, tables, domains, plugins, onNavigate }) => (
+  renderOverview: ({ job, properties, visibleKeys, tables, domains, plugins, onNavigate, ensureProperties }) => (
     <OverviewWorkspace
       job={job}
       properties={properties}
@@ -407,6 +410,7 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
       domains={domains}
       onNavigate={onNavigate}
       plugins={plugins}
+      ensureProperties={ensureProperties}
     />
   ),
   renderSetup: ({ job, properties, visibleKeys, tables }) => (
@@ -415,8 +419,8 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
   renderScf: ({ properties, visibleKeys, tables }) => (
     <ScfWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
-  renderSpectra: ({ tables, properties, visibleKeys }) => (
-    <SpectraWorkspace tables={tables} properties={properties} visibleKeys={visibleKeys} />
+  renderSpectra: ({ tables, properties, visibleKeys, ensureProperties }) => (
+    <SpectraWorkspace tables={tables} properties={properties} visibleKeys={visibleKeys} ensureProperties={ensureProperties} />
   ),
   renderOrbitals: ({ tables, properties, job }) => (
     <OrbitalsWorkspace tables={tables} properties={properties} summary={job?.summary ?? null} job={job} />
@@ -546,12 +550,15 @@ function App() {
   const [selectedJobId, setSelectedJobId] = useState("");
   const [jobDetails, setJobDetails] = useState<{
     jobId: string;
+    requestRevision?: number;
+    attempt: number;
+    session: PropertySession;
     properties: PropertiesResponse;
   } | null>(null);
   const [supportingDetails, setSupportingDetails] = useState<{
-    jobId: string; provenance: ProvenanceResponse; snapshots: SnapshotResponse;
+    session: PropertySession; jobId: string; provenance: ProvenanceResponse; snapshots: SnapshotResponse;
   } | null>(null);
-  const [supportingError, setSupportingError] = useState<{ jobId: string; message: string } | null>(null);
+  const [supportingError, setSupportingError] = useState<{ session: PropertySession; message: string } | null>(null);
   const [supportingRetry, setSupportingRetry] = useState(0);
   const [selectedPropertyKeys, setSelectedProperties] = useState<string[]>([]);
   const [focusedPropertyKey, setFocusedProperty] = useState("");
@@ -561,6 +568,11 @@ function App() {
   const [openingDialog, setOpeningDialog] = useState<"files" | "folder" | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [sidePanelCollapsed, setSidePanelCollapsed] = useState(() => window.innerWidth < 1000);
+  const automaticRefreshUsed = useRef(false);
+  const [scopeRetry, setScopeRetry] = useState(0);
+  const [scopeError, setScopeError] = useState<{session: PropertySession; request: string; message: string} | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportAttempt = useRef(0);
   useEffect(() => {
     const target = homeOpen ? ".home-introduction h2" : ".analysis-stage";
     document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
@@ -634,17 +646,23 @@ function App() {
   }, [batch, selectedJobId]);
 
   // Hide a previous job's details in the same render that selects a new job.
-  const detailsMatchSelection = selectedJob?.status === "parsed" && jobDetails?.jobId === selectedJob.id;
-  const supportingMatchSelection = selectedJob?.status === "parsed" && supportingDetails?.jobId === selectedJob.id;
-  const provenance = supportingMatchSelection ? supportingDetails.provenance : null;
-  const snapshots = supportingMatchSelection ? supportingDetails.snapshots : null;
+  const detailsMatchSelection = selectedJob?.status === "parsed" && jobDetails?.jobId === selectedJob.id
+    && jobDetails.requestRevision === selectedJob.result_revision && jobDetails.attempt === detailRetry;
+  const session = detailsMatchSelection ? jobDetails.session : null;
+  const supportingMatchSelection = Boolean(session && supportingDetails?.session === session);
+  const provenance = supportingMatchSelection ? supportingDetails!.provenance : null;
+  const snapshots = supportingMatchSelection ? supportingDetails!.snapshots : null;
   const properties = detailsMatchSelection ? jobDetails.properties : null;
   const selectedProperties = detailsMatchSelection ? selectedPropertyKeys : [];
   const focusedProperty = detailsMatchSelection ? focusedPropertyKey : "";
   const detailJobId = selectedJob?.id;
   const detailJobStatus = selectedJob?.status;
+  const detailJobRevision = selectedJob?.result_revision;
+  const viewJob = properties?.catalog?.job ?? selectedJob;
   const selectedDetailError = detailError && detailError.jobId === detailJobId ? detailError.message : null;
   const loadingDetails = detailJobStatus === "parsed" && !detailsMatchSelection && !selectedDetailError;
+
+  useEffect(() => { automaticRefreshUsed.current = false; }, [detailJobId, detailJobStatus, detailJobRevision]);
 
   useEffect(() => {
     let cancelled = false;
@@ -653,6 +671,9 @@ function App() {
     setFocusedProperty("");
     setDetailError(null);
     setDetailStartedAt(Date.now());
+    setScopeError(null);
+    exportAttempt.current += 1;
+    setExportBusy(false);
     if (!detailJobId || detailJobStatus !== "parsed") {
       return;
     }
@@ -660,13 +681,16 @@ function App() {
     const timeout = window.setTimeout(() => controller.abort(), 120000);
     async function loadJobDetails(jobId: string) {
       try {
-        const props = await getProperties(jobId, controller.signal);
+        const initial = await getPropertyCatalog(jobId, controller.signal);
         if (cancelled) {
           return;
         }
-        setJobDetails({ jobId, properties: adoptPropertySnapshot(props) });
-        setSelectedProperties(props.property_keys);
-        setFocusedProperty(props.property_keys[0] ?? "");
+        const loaded = new PropertySession(jobId, initial, controller.signal, snapshot => {
+          if (!cancelled) setJobDetails(current => current?.session === loaded ? {...current, properties: snapshot} : current);
+        });
+        setJobDetails({jobId, requestRevision: detailJobRevision, attempt: detailRetry, session: loaded, properties: loaded.snapshot});
+        setSelectedProperties(loaded.snapshot.property_keys);
+        setFocusedProperty(loaded.snapshot.property_keys[0] ?? "");
       } catch (error) {
         if (!cancelled) {
           const errorMessage = controller.signal.aborted ? "Loading results timed out. Try loading them again." : error instanceof Error ? error.message : String(error);
@@ -680,7 +704,16 @@ function App() {
     }
     void loadJobDetails(detailJobId);
     return () => { cancelled = true; window.clearTimeout(timeout); controller.abort(); };
-  }, [detailJobId, detailJobStatus, detailRetry]);
+  }, [detailJobId, detailJobStatus, detailJobRevision, detailRetry]);
+
+  const refreshChangedResult = useCallback((error: unknown, owner: PropertySession) => {
+    if (error instanceof WorkbenchHttpError && error.status === 409 && !owner.signal.aborted && !automaticRefreshUsed.current) {
+      automaticRefreshUsed.current = true;
+      setDetailRetry(value => value + 1);
+      return true;
+    }
+    return false;
+  }, []);
 
   // Supporting information never gates the scientific workspace. Its requests
   // have independent cancellation/retry ownership, including stale failures.
@@ -688,22 +721,22 @@ function App() {
     let cancelled = false;
     setSupportingDetails(null);
     setSupportingError(null);
-    if (!detailJobId || detailJobStatus !== "parsed") return;
-    const jobId = detailJobId;
+    if (!session) return;
+    const jobId = session.jobId;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 120000);
-    void Promise.all([getProvenance(jobId, controller.signal), getSnapshots(jobId, controller.signal)])
+    void Promise.all([getProvenance(jobId, controller.signal, session.catalog?.revision), getSnapshots(jobId, controller.signal, session.catalog?.revision)])
       .then(([provenance, snapshots]) => {
-        if (!cancelled) setSupportingDetails({ jobId, provenance, snapshots });
+        if (!cancelled) setSupportingDetails({ session, jobId, provenance, snapshots });
       })
       .catch(error => {
-        if (!cancelled) setSupportingError({ jobId, message: controller.signal.aborted
+        if (!cancelled && !refreshChangedResult(error, session)) setSupportingError({ session, message: controller.signal.aborted
           ? "Supporting details timed out." : error instanceof Error ? error.message : String(error) });
         controller.abort();
       })
       .finally(() => window.clearTimeout(timeout));
     return () => { cancelled = true; window.clearTimeout(timeout); controller.abort(); };
-  }, [detailJobId, detailJobStatus, supportingRetry]);
+  }, [session, supportingRetry, refreshChangedResult]);
 
   useEffect(() => {
     if (!properties) {
@@ -722,23 +755,67 @@ function App() {
 
   const visibleKeys = useMemo(
     () => markWorkbenchSnapshot(properties?.property_keys.filter((key) => selectedProperties.includes(key)) ?? []),
-    [properties, selectedProperties]
+    [properties?.property_keys, selectedProperties]
   );
   const tables = useMemo(
     () => (properties ? collectTableDatasets(properties, visibleKeys) : []),
     [properties, visibleKeys]
   );
   const domains = useMemo(
-    () => buildDomainItems(WORKBENCH_MODULE_PLUGINS, selectedJob, properties, visibleKeys, tables),
-    [selectedJob, properties, visibleKeys, tables]
+    () => buildDomainItems(WORKBENCH_MODULE_PLUGINS, viewJob, properties, visibleKeys, tables),
+    [viewJob, properties, visibleKeys, tables]
   );
   const activeDomain = domains.find((domain) => domain.id === activeView) ?? domains[0];
+  const activePlugin = WORKBENCH_MODULE_PLUGINS.find(plugin => plugin.id === activeView);
+  const dataState = activePlugin ? moduleDataState(activePlugin, {job: viewJob, properties, visibleKeys, tables})
+    : {keys: properties?.property_keys ?? [], ready: !session || session.has(properties?.property_keys ?? [])};
+  const scopeRequest = JSON.stringify([activeView, dataState.keys]);
+  const selectedScopeError = scopeError?.session === session && scopeError?.request === scopeRequest ? scopeError.message : null;
+  useEffect(() => {
+    let cancelled = false;
+    setScopeError(null);
+    if (!session || dataState.ready) return;
+    void session.ensure(dataState.keys).catch(error => {
+      if (!cancelled && !session.signal.aborted && !refreshChangedResult(error, session)) {
+        setScopeError({session, request: scopeRequest, message: error instanceof Error ? error.message : String(error)});
+      }
+    });
+    return () => { cancelled = true; };
+  }, [session, scopeRequest, dataState.ready, scopeRetry, refreshChangedResult]);
+
+  const ensureProperties = useCallback(async (keys: readonly string[]) => {
+    if (!session) throw new Error("Select a parsed calculation first.");
+    try { return await session.ensure(keys); }
+    catch (error) { refreshChangedResult(error, session); throw error; }
+  }, [session, refreshChangedResult]);
+  const exportSelection = useRef({session, keys: visibleKeys});
+  exportSelection.current = {session, keys: visibleKeys};
+  async function exportSelectionData(format: "json" | "csv") {
+    if (!session) return;
+    const owner = session, keys = visibleKeys, attempt = ++exportAttempt.current;
+    setExportBusy(true);
+    try {
+      const complete = await owner.ensure(keys);
+      if (owner.signal.aborted || exportSelection.current.session !== owner || exportSelection.current.keys !== keys) return;
+      if (format === "json") downloadJson("orca-workbench-selected-properties.json", selectedPropertyObject(complete, keys));
+      else downloadTablesCsv(collectTableDatasets(complete, keys));
+    } catch (error) {
+      if (!owner.signal.aborted && exportSelection.current.session === owner && exportSelection.current.keys === keys && !refreshChangedResult(error, owner)) {
+        setMessage(error instanceof Error ? error.message : String(error));
+      }
+    } finally { if (attempt === exportAttempt.current) setExportBusy(false); }
+  }
+  function retryResultLoading() {
+    setMessage(""); automaticRefreshUsed.current = false;
+    if (selectedDetailError) { setDetailError(null); setDetailRetry(attempt => attempt + 1); }
+    else { setScopeError(null); setScopeRetry(attempt => attempt + 1); }
+  }
 
   useEffect(() => {
-    if (domains.length && !domains.some((domain) => domain.id === activeView)) {
+    if (properties && dataState.ready && domains.length && !domains.some((domain) => domain.id === activeView)) {
       setActiveView(domains[0].id);
     }
-  }, [activeView, domains]);
+  }, [activeView, domains, properties, dataState.ready]);
 
   const parsedCount = batch?.jobs.filter((job) => job.status === "parsed").length ?? 0;
   const failedCount = batch?.jobs.filter((job) => job.status === "failed").length ?? 0;
@@ -938,7 +1015,7 @@ function App() {
         connectionLost={pollErrorBatchId === batch?.id}
       />
       {message && <div className="message-bar" role="status">{message}</div>}
-      {supportingError && supportingError.jobId === detailJobId && <div className="message-bar" role="status">
+      {supportingError && supportingError.session === session && <div className="message-bar" role="status">
         Supporting details could not be loaded: {supportingError.message}{" "}
         <button type="button" onClick={() => setSupportingRetry(attempt => attempt + 1)}>Retry supporting details</button>
       </div>}
@@ -977,43 +1054,48 @@ function App() {
         <main className="analysis-stage" tabIndex={-1}>
           <StageHeader
             domain={activeDomain}
-            job={selectedJob}
+            job={viewJob}
             selectedPropertyCount={selectedProperties.length}
             totalPropertyCount={properties?.property_keys.length ?? 0}
-            canExportProperties={Boolean(properties)}
-            canExportTables={Boolean(tables.length)}
+            canExportProperties={Boolean(properties) && !exportBusy}
+            canExportTables={!exportBusy && (properties?.catalog ? properties.catalog.tables.some(table => visibleKeys.includes(table.propertyKey)) : Boolean(tables.length))}
             onOpenInspector={() => setInspectorOpen(true)}
-            onExportViewJson={() => downloadJson("orca-workbench-selected-properties.json", properties ? selectedPropertyObject(properties, visibleKeys) : {})}
-            onExportTablesCsv={() => downloadTablesCsv(tables)}
+            onExportViewJson={() => void exportSelectionData("json")}
+            onExportTablesCsv={() => void exportSelectionData("csv")}
           />
-          {selectedJob?.status === "parsed" && !properties && activeView !== "density" ? (
-            <div className="opening-results-placeholder" aria-busy={loadingDetails}>
-              <h2>{selectedDetailError ? "Results could not be loaded" : "Preparing your results"}</h2>
-              <p>{selectedDetailError ? "The output was parsed, but its results could not be loaded into this view." : `Loading the properties and calculation details for ${selectedJob.name}.`}</p>
-              {selectedDetailError && <button type="button" onClick={() => { setMessage(""); setDetailError(null); setDetailRetry((attempt) => attempt + 1); }}>Retry loading results</button>}
+          {activeView === "density" && selectedJob?.status === "parsed" && (!properties || !dataState.ready) &&
+            <div className="message-bar" role="status">{selectedDetailError || selectedScopeError || "Loading calculation details. Local surface files can be opened meanwhile."}
+              {(selectedDetailError || selectedScopeError) && <button type="button" onClick={retryResultLoading}>Retry loading results</button>}
+            </div>}
+          {selectedJob?.status === "parsed" && (!properties || !dataState.ready) && activeView !== "density" ? (
+            <div className="opening-results-placeholder" aria-busy={loadingDetails || (!dataState.ready && !selectedScopeError)}>
+              <h2>{selectedDetailError || selectedScopeError ? "Results could not be loaded" : "Preparing your results"}</h2>
+              <p>{selectedDetailError || selectedScopeError || `Loading results for ${selectedJob.name}.`}</p>
+              {(selectedDetailError || selectedScopeError) && <button type="button" onClick={retryResultLoading}>Retry loading results</button>}
             </div>
           ) : <WorkspaceContent
-            key={selectedJob?.id ?? "empty"}
+            key={`${viewJob?.id ?? "empty"}:${viewJob?.result_revision ?? properties?.catalog?.revision ?? "legacy"}`}
             onNavigate={setActiveView}
             activeView={activeView}
-            job={selectedJob}
-            properties={properties}
+            job={viewJob}
+            properties={activeView === "density" && !dataState.ready ? null : properties}
             visibleKeys={visibleKeys}
             focusedProperty={focusedProperty}
             onFocusProperty={setFocusedProperty}
-            tables={tables}
+            tables={activeView === "density" && !dataState.ready ? [] : tables}
             provenance={provenance}
             snapshots={snapshots}
             comparisonPath={batch?.comparison_path ?? null}
             exportOptions={exports}
             plugins={WORKBENCH_MODULE_PLUGINS}
+            ensureProperties={ensureProperties}
           />}
         </main>
 
         {inspectorOpen && (
           <div className="inspector-backdrop" role="presentation" onMouseDown={() => setInspectorOpen(false)}>
             <InspectorPanel
-              job={selectedJob}
+              job={viewJob}
               properties={properties}
               selectedProperties={selectedProperties}
               focusedProperty={focusedProperty}

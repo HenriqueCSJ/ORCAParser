@@ -35,8 +35,11 @@ async function main() {
     const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value,(_,v)=>v instanceof Map?{map_entries:[...v.entries()]}:v)).digest('hex');
     for(const name of ['casscf','tddft','frequencies']) {
       const fixture=JSON.parse(fs.readFileSync(path.join(args['fixtures-dir'],name+'.json'),'utf8'));
+      const originalData=JSON.stringify(fixture.properties.properties);
       if(snapshots) snapshots.markWorkbenchSnapshot(fixture.job);
-      const properties=snapshots?snapshots.adoptPropertySnapshot(fixture.properties):fixture.properties;
+      const input=args.scoped==='true'?{...fixture.properties,catalog:fixture.catalog}:fixture.properties;
+      if(args.scoped==='true') assert.ok(fixture.catalog,'Scoped comparisons require a protocol fixture');
+      const properties=snapshots?snapshots.adoptPropertySnapshot(input):input;
       const keys=properties.property_keys,tables=selectors.collectTableDatasets(properties,keys);
       const atoms=geometry.extractGeometryAtoms(tables.find(geometry.isGeometryTable)||null);
       const states=properties.properties.casscf?cas.buildCasscfScientificStates(properties.properties.casscf):[];
@@ -47,7 +50,27 @@ async function main() {
         cmo_lookup:cmo.buildNboCmoLookup(properties.properties.nbo||null),domains:selectors.buildDomainItems(plugins,fixture.job,properties,keys,tables),
         architecture:manifest,spectral_datasets:spectra.buildWorkbenchSpectralDatasets(properties,tables)};
       const fingerprints=Object.fromEntries(Object.entries(values).map(([key,value])=>[key,digest(value)]));
-      const row={case:name,table_count:tables.length,atom_count:atoms.length,fingerprints};
+      const dependencyChecks=[];
+      if(args.scoped==='true') {
+        const partialContext=id=>{
+          const plugin=plugins.find(plugin=>plugin.id===id), wanted=plugin.dataScope({catalog:fixture.catalog,job:fixture.job,visibleKeys:keys}).keys;
+          const partial=snapshots.adoptPropertySnapshot({...properties,properties:Object.fromEntries(wanted.map(key=>[key,properties.properties[key]]))});
+          return {job:fixture.job,properties:partial,visibleKeys:keys,tables:selectors.collectTableDatasets(partial,keys)};
+        };
+        for(const plugin of plugins) {
+          const full={job:fixture.job,properties,visibleKeys:keys,tables}, partial=partialContext(plugin.id);
+          const before=plugin.count(full), after=plugin.count(partial);
+          assert.equal(after,before,`${name}/${plugin.id}/dependency count`);
+          if(plugin.isAvailable) assert.equal(plugin.isAvailable(partial,after),plugin.isAvailable(full,before),`${name}/${plugin.id}/availability`);
+          dependencyChecks.push(plugin.id);
+        }
+        const bondContext=partialContext('bonding'), populationContext=partialContext('charges'), spectralContext=partialContext('spectra');
+        assert.equal(digest(bonds.buildBondOrderSources(bondContext.properties,atoms)),fingerprints.bonds_with_coordinates,`${name}/scoped bonds`);
+        assert.equal(digest(charge.buildChargeSpinSchemes(populationContext.properties,populationContext.tables,atoms)),fingerprints.population_schemes,`${name}/scoped populations`);
+        assert.equal(digest(spectra.buildWorkbenchSpectralDatasets(spectralContext.properties,spectralContext.tables)),fingerprints.spectral_datasets,`${name}/scoped spectra`);
+      }
+      const row={case:name,table_count:tables.length,atom_count:atoms.length,fingerprints,...(dependencyChecks.length?{dependency_checks:dependencyChecks}:{})};
+      assert.ok(JSON.stringify(fixture.properties.properties)===originalData,`${name}: shared models mutated parser-owned data`);
       report.cases.push(row);
       console.log(name,tables.length,'tables; complete model fingerprints recorded');
     }

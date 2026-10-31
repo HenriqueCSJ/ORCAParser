@@ -207,11 +207,31 @@ export function collectTableDatasets(properties: PropertiesResponse, visibleKeys
 }
 
 function collectTableDatasetsUncached(properties: PropertiesResponse, visibleKeys: string[]) {
+  if (properties.catalog && isWorkbenchSnapshot(properties)) return catalogTables(properties, visibleKeys);
   const tables: TableDataset[] = [];
   for (const key of visibleKeys) {
     collectTableDatasetsFromValue(properties.properties[key], key, formatPropertyTitle(key), key, tables, new Set());
   }
   return tables;
+}
+
+function buildCatalogTable(descriptor: NonNullable<PropertiesResponse["catalog"]>["tables"][number], source: object) {
+  let value: unknown = source;
+  for (const key of descriptor.segments) value = (value as Record<string, unknown>)[key];
+  const rows = markWorkbenchSnapshot((value as unknown[]).filter(isPlainObject));
+  return markWorkbenchSnapshot({id: descriptor.id, propertyKey: descriptor.propertyKey, path: descriptor.path,
+    title: [descriptor.propertyKey, ...descriptor.segments].map(formatPropertyTitle).join(" / "),
+    columns: markWorkbenchSnapshot(descriptor.columns), rows});
+}
+const materializeCatalogTable = memoizeSnapshot(buildCatalogTable);
+const sharedTableSequence = memoizeSnapshot((...tables: TableDataset[]) => markWorkbenchSnapshot(tables));
+
+function catalogTables(properties: PropertiesResponse, visibleKeys: string[]) {
+  const shared = isWorkbenchSnapshot(properties);
+  const tables = properties.catalog!.tables.filter(table => visibleKeys.includes(table.propertyKey)
+    && Object.prototype.hasOwnProperty.call(properties.properties, table.propertyKey)).map(descriptor =>
+      (shared ? materializeCatalogTable : buildCatalogTable)(descriptor, properties.properties[descriptor.propertyKey] as object));
+  return shared ? sharedTableSequence(...tables) : tables;
 }
 
 export function isPopulationTable(table: TableDataset) {

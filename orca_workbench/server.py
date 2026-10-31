@@ -496,14 +496,14 @@ def create_app() -> FastAPI:
         return job_payload(job)
 
     @app.get("/api/jobs/{job_id}/provenance")
-    def get_job_provenance(job_id: str) -> dict[str, Any]:
+    def get_job_provenance(job_id: str, revision: int | None = Query(default=None, ge=0)) -> dict[str, Any]:
         job = _get_existing_job(app, job_id)
-        return job.supporting_views()[0]
+        return _supporting_views_at_revision(job, revision)[0]
 
     @app.get("/api/jobs/{job_id}/snapshots")
-    def get_job_snapshots(job_id: str) -> dict[str, Any]:
+    def get_job_snapshots(job_id: str, revision: int | None = Query(default=None, ge=0)) -> dict[str, Any]:
         job = _get_existing_job(app, job_id)
-        return job.supporting_views()[1]
+        return _supporting_views_at_revision(job, revision)[1]
 
     @app.get("/api/jobs/{job_id}/properties")
     def get_job_properties(
@@ -628,6 +628,19 @@ def create_app() -> FastAPI:
 
     _mount_frontend(app)
     return app
+
+
+def _supporting_views_at_revision(job: StoredJob, revision: int | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Keep optional scoped clients' supporting data on the same publication."""
+
+    def check() -> None:
+        with job._lock:
+            if revision is not None and revision != job._result_revision:
+                raise HTTPException(status_code=409, detail="The result changed. Reload the property catalog.")
+    check()
+    views = job.supporting_views()
+    check()
+    return views
 
 
 def _get_existing_job(app: FastAPI, job_id: str) -> StoredJob:

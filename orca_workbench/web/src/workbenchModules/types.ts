@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ExportOptions, PropertiesResponse, ProvenanceResponse, SnapshotResponse, WorkbenchJob } from "../api";
+import type { ExportOptions, PropertiesResponse, PropertyCatalog, ProvenanceResponse, SnapshotResponse, WorkbenchJob } from "../api";
 
 export type BuiltinWorkbenchModuleId =
   | "overview"
@@ -80,6 +80,7 @@ export type WorkbenchModuleContext = {
 // Plugin renderers receive the parser-backed context plus host callbacks. They
 // should present tools and evidence, while ORCA Parser remains the extraction layer.
 export type WorkbenchModuleRenderProps = WorkbenchModuleContext & {
+  ensureProperties?: (keys: readonly string[]) => Promise<PropertiesResponse>;
   onNavigate?: (view: WorkbenchModuleId) => void;
   focusedProperty: string;
   onFocusProperty: (key: string) => void;
@@ -92,6 +93,8 @@ export type WorkbenchModuleRenderProps = WorkbenchModuleContext & {
 // One plugin owns one scientist-facing workbench module: availability, evidence
 // count, and the renderer that turns parser-normalized data into a useful tool.
 export type WorkbenchModulePlugin = WorkbenchModuleManifestEntry & {
+  // Missing declarations keep legacy extensions on complete-data behavior.
+  dataScope?: (context: {catalog: PropertyCatalog; job: WorkbenchJob | null; visibleKeys: string[]}) => {keys: string[]; available: boolean};
   // Opt in only when count/availability depend solely on the immutable context.
   cacheCapabilities?: boolean;
   count: (context: WorkbenchModuleContext) => number;
