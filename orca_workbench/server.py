@@ -19,7 +19,7 @@ from time import monotonic
 from typing import Any
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -30,6 +30,7 @@ from .geometry_renderers import geometry_renderer_status, render_geometry_public
 from .volume_api import install_volume_routes
 from .wavefunction_api import install_wavefunction_routes
 from .molecule_graph import resolve_molecule_graph_from_data, resolve_rdkit_molecule_graph
+from .property_views import PropertyViewIndex, parsed_property_payload as _parsed_property_payload
 from .rdkit_depiction import build_rdkit_2d_layout
 from .service import (
     ExportOptions,
@@ -152,6 +153,10 @@ class StoredJob:
         self._view_lock = threading.Lock()
         self._views_result: WorkbenchResult | None = None
         self._views: tuple[dict[str, Any], dict[str, Any]] | None = None
+        self._catalog_lock = threading.Lock()
+        self._result_revision = 0
+        self._property_index: PropertyViewIndex | None = None
+        self._property_index_result: WorkbenchResult | None = None
         self.batch_id = batch_id
         self.path = path
         self.status = "queued"
@@ -182,6 +187,9 @@ class StoredJob:
 
         with self._lock:
             self.result = result
+            self._result_revision += 1
+            self._property_index = None
+            self._property_index_result = None
             self._views_result = None
             self._views = None
             self.status = result.status
@@ -213,6 +221,32 @@ class StoredJob:
                     if self.result is result:
                         self._views_result, self._views = result, views
                         return views
+
+    def property_index(self) -> PropertyViewIndex:
+        """Share one catalog build per result without blocking job progress.
+
+        A replacement during preparation discards the old build. Both result
+        identity and publication revision are checked, including republishing
+        the same object. Only finish() publishes parser results.
+        """
+
+        with self._catalog_lock:
+            while True:
+                with self._lock:
+                    result, revision = self.result, self._result_revision
+                    if (self._property_index is not None
+                            and self._property_index_result is result
+                            and self._property_index.revision == revision):
+                        return self._property_index
+                    anchor = job_payload(self)
+                data = result.data if result is not None and result.status == "parsed" else {}
+                index = PropertyViewIndex(_parsed_property_payload(data), revision, anchor)
+                with self._lock:
+                    if self.result is result and self._result_revision == revision:
+                        # Queued/running catalogs must reflect current progress.
+                        if result is not None and result.status == "parsed":
+                            self._property_index_result, self._property_index = result, index
+                        return index
 
 
 class StoredBatch:
@@ -472,11 +506,54 @@ def create_app() -> FastAPI:
         return job.supporting_views()[1]
 
     @app.get("/api/jobs/{job_id}/properties")
-    def get_job_properties(job_id: str) -> dict[str, Any]:
+    def get_job_properties(
+        job_id: str,
+        view: str | None = None,
+        view_header: str | None = Header(default=None, alias="X-Workbench-View"),
+        keys: list[str] | None = Query(default=None),
+        table: str | None = None,
+        revision: int | None = Query(default=None, ge=0),
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=200, ge=1, le=10000),
+    ) -> dict[str, Any]:
         job = _get_existing_job(app, job_id)
-        if not job.result or job.result.status != "parsed":
-            return {"properties": {}, "property_keys": []}
-        return _parsed_property_payload(job.result.data)
+        if view is not None and view_header is not None and view != view_header:
+            raise HTTPException(status_code=400, detail="Conflicting property views.")
+        mode = view if view is not None else view_header
+        if mode is None:
+            mode = "table" if table is not None else "scope" if keys is not None else "full"
+        if mode not in {"full", "catalog", "scope", "table"}:
+            raise HTTPException(status_code=400, detail="Unknown property view.")
+        if ((keys is not None and mode != "scope") or (table is not None and mode != "table")
+                or (mode != "table" and (offset != 0 or limit != 200))):
+            raise HTTPException(status_code=400, detail="Parameters do not match the requested property view.")
+        if mode == "full":
+            if revision is not None:
+                raise HTTPException(status_code=400, detail="Use a scoped view to request a result revision.")
+            # Capture one publication; do not build a catalog for legacy clients.
+            with job._lock:
+                result = job.result
+            if result is None or result.status != "parsed":
+                return {"properties": {}, "property_keys": []}
+            return _parsed_property_payload(result.data)
+        if mode != "catalog" and revision is None:
+            raise HTTPException(status_code=400, detail="A result revision is required. Load the catalog first.")
+        if mode == "table" and table is None:
+            raise HTTPException(status_code=400, detail="A table ID is required.")
+        with job._lock:
+            if revision is not None and revision != job._result_revision:
+                raise HTTPException(status_code=409, detail="The result changed. Reload the property catalog.")
+        index = job.property_index()
+        if revision is not None and revision != index.revision:
+            raise HTTPException(status_code=409, detail="The result changed. Reload the property catalog.")
+        if mode == "catalog":
+            return index.catalog
+        if index.catalog["job"]["status"] != "parsed":
+            raise HTTPException(status_code=409, detail="Job has no parsed result. Reload the property catalog.")
+        try:
+            return index.scope(keys) if mode == "scope" else index.table(table, offset, limit)
+        except KeyError as exc:
+            raise HTTPException(status_code=400 if mode == "scope" else 404, detail=str(exc.args[0])) from exc
 
     @app.post("/api/jobs/{job_id}/render/geometry")
     def render_job_geometry(job_id: str, request: GeometryRenderRequest) -> dict[str, Any]:
@@ -575,59 +652,6 @@ def _files_payload(paths: list[Path]) -> dict[str, Any]:
             }
             for path in paths
         ]
-    }
-
-
-def _parsed_property_payload(data: dict[str, Any]) -> dict[str, Any]:
-    """Return top-level parsed properties suitable for Workbench visualization."""
-
-    hidden = {
-        "source_file",
-        "context",
-        "plugin_options",
-        "molecular_orbitals",
-        "basis_definitions",
-    }
-    priority = {
-        "job_snapshot": 0,
-        "final_snapshot": 1,
-        "job_series": 2,
-        "metadata": 3,
-        "scf": 4,
-        "geometry": 5,
-        "geom_opt": 6,
-        "surface_scan": 7,
-        "goat": 8,
-        "orbital_energies": 9,
-        "dipole": 10,
-        "solvation": 11,
-        "vibrations": 12,
-        "tddft": 13,
-        "casscf": 14,
-        "coupled_cluster": 15,
-        "eom_steom": 16,
-        "density_analysis": 17,
-        "nbo": 18,
-        "mulliken": 19,
-        "loewdin": 20,
-        "mayer": 21,
-        "hirshfeld": 22,
-        "mbis": 23,
-        "chelpg": 24,
-    }
-    entries: list[tuple[str, Any]] = []
-    for key, value in data.items():
-        if key in hidden or key.endswith("_parse_error"):
-            continue
-        if value in (None, {}, []):
-            continue
-        entries.append((key, value))
-    entries.sort(key=lambda item: (priority.get(item[0], 100), item[0]))
-    return {
-        "property_keys": [key for key, _value in entries],
-        "properties": {key: value for key, value in entries},
-        "retained_backend_sections": [key for key in ("molecular_orbitals", "basis_definitions") if data.get(key)],
-        "retained_backend_note": "Full printed MO matrices and basis primitives remain in the parser result and requested scientific exports. The wavefunction source endpoint supplies lightweight choices for internal field generation.",
     }
 
 
@@ -816,6 +840,7 @@ def job_payload(job: StoredJob) -> dict[str, Any]:
             "path": str(job.path),
             "name": job.path.name,
             "status": job.status,
+            "result_revision": job._result_revision,
             "progress": {
                 "stage": job.progress_stage,
                 "message": job.progress_message,

@@ -248,10 +248,90 @@ The existing production bundle-size warning remains for milestone 8. The old
 8788 backend retained its jobs; its page/assets were checked against the new
 frontend build, without restarting or claiming adoption of backend changes.
 
+## Milestone 4B1 — versioned property transport
+
+Status: verified server substep; checkpoint
+`checkpoint/performance-m4b1-20261031`. The frontend adoption is 4B2 and remains
+required. No navigation/loading improvement is claimed for this substep alone.
+
+`property_views.py` owns a generic catalog, complete section projection and
+table-page transport. The legacy full projection was moved without changing
+its function body (AST comparison against M4A passed), and remains importable
+through the original server helper. Default full requests do not build indexes.
+Unknown plugin sections follow the same generic path; no scientific quantities
+or method-specific spectrum engines are introduced.
+
+Each job publication increments a revision and invalidates its index. One
+per-job build lock deduplicates preparation outside the short metadata lock.
+Result identity and revision are rechecked before publication, including the
+same object being republished. The catalog job/summary anchor belongs to that
+same result. Scope/table requests require a revision; stale reads return 409,
+known stale requests avoid index work, and failures remain retryable. A result
+replaced during a build cannot supply newer data to an older scoped request.
+
+Catalog descriptors preserve complete-traversal table IDs, JSON/JavaScript key
+order, all columns, mixed-array source row positions and dotted plugin keys.
+Pages contain original complete records; scopes contain complete sections.
+Human title formatting remains with the existing client owner. The protocol
+and compatibility/ownership contract are in `WORKBENCH_PROPERTY_VIEWS.md`.
+
+Real replay uses the three existing verified M3 canonical/response fixtures;
+no ORCA output is reparsed. An initial cross-language comparison exposed that
+canonical comparison JSON sorts object keys. The replay now first verifies
+value equality, then restores original captured response member order. This
+is important for future cache rehydration, too. The initial unordered preflight
+is excluded from accepted correctness/timing evidence.
+
+Accepted seven-request warm medians and actual response bytes:
+
+| Case | Full bytes / catalog bytes | Full / catalog median | Requested section median | 200-row page median |
+| --- | --- | --- | --- | --- |
+| TDDFT | 8,472,893 / 54,711 | 87.28 / 7.34 ms | 32.69 ms (tddft) | 9.10 ms |
+| CASSCF | 4,656,283 / 25,551 | 70.94 / 7.04 ms | 70.36 ms (casscf) | 6.78 ms |
+| Frequencies | 3,546,768 / 90,845 | 33.11 / 3.81 ms | 3.74 ms (vibrations) | 4.08 ms |
+
+Catalogs are 97.44–99.45% smaller than complete responses. First catalog
+responses, including the one-time scan, took 123.73 / 23.95 / 30.64 ms in one
+sample per respective case; the first TDDFT catalog was slower than its full
+response. Large complete CASSCF sections remain costly. Section timings are
+not complete instrument timings, and no browser, network, compression, source
+parsing or exports are included. Endpoint order is rotated; no heavy tests ran
+during accepted measurements. Raw reports: `m4b1-before-final.json`,
+`m4b1-after-final.json`; final table projections/comparison and
+`m4b1-verification.json` remain external.
+
+Mixed endpoint runs showed variation in the unmodified full response. Separate
+full-only controls used two fresh processes per version, seven requests each,
+in candidate/checkpoint then checkpoint/candidate order. Process median ranges:
+TDDFT before 75.12–76.97 / after 73.44–73.90 ms; CASSCF before 56.82–59.56 /
+after 53.14–70.01 ms; frequencies before 32.61–44.39 / after 37.02–40.23 ms.
+These controls establish no consistent full-path improvement or regression;
+do not interpret one mixed-run difference as a causal change. Reports:
+`m4b1-full-{before,after}-{a,b}.json`. Full response byte sizes are identical
+between checkpoint and candidate.
+
+Verification: 154 targeted backend/service/progress/desktop/field API tests
+passed, including new precision, hidden/unknown parameter, revision, concurrent
+deduplication, replacement, same-object republication and error-retry cases.
+The actual shared browser collector matched every ID/path/column/value and
+source row position in all 380 complete datasets (25,337 records): TDDFT
+115/14,548, CASSCF 58/5,290, frequencies 207/5,499. All visible sections
+reconstruct the complete original response. No frontend source/build changes
+were required for this server step. The old 8788 runtime/jobs remain intact;
+new protocol behavior was verified in fresh test apps, not deployed there.
+
+Next: 4B2 must consume the catalog, declare plugin data requirements with a
+complete-data fallback for legacy extensions, preserve stable section/table
+references, guard job/revision/activation races, and load complete data before
+exports/audits. Re-run real-payload browser controls before claiming a user-
+visible loading gain. Parsing still has one file worker; isolated parallel
+files remain milestone 6.
+
 ## Next milestones
 
-4. Finish 4B: scoped result/table transport and inexpensive capability/catalog
-   loading. Substep 4A handles shared derived models and deferred audit work.
+4. Finish 4B2: consume the versioned scoped transport/catalog from verified
+   server substep 4B1, with cheap capabilities and race-safe client ownership.
+   Substep 4A handles shared derived models and deferred audit work.
 5. Bounded, versioned canonical result cache, source-change validation,
    deduplicated in-flight requests, explicit ownership and session recovery.
 6. Isolated, memory-budgeted workers across independent files. Keep plugins
