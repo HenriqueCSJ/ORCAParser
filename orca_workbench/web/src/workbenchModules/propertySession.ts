@@ -1,6 +1,7 @@
-import { getPropertyScope } from "../api";
+import { getPropertyScope, getPropertyTableQuery } from "../api";
 import type { PropertiesResponse, PropertyCatalog, PropertyScope } from "../api";
 import { adoptPropertySnapshot, markWorkbenchSnapshot } from "./snapshotMemo";
+import { TableQuerySource } from "./tableQuerySource";
 
 export function isPropertyCatalog(value: PropertyCatalog | PropertiesResponse): value is PropertyCatalog {
   return "schema" in value && value.schema === "orca-workbench/property-catalog.v1";
@@ -14,6 +15,7 @@ const owns = (value: object, key: string) => Object.prototype.hasOwnProperty.cal
 export class PropertySession {
   snapshot: PropertiesResponse;
   readonly catalog?: PropertyCatalog;
+  readonly tableSource?: TableQuerySource;
   private pending = new Map<string, Promise<void>>();
 
   constructor(readonly jobId: string, initial: PropertyCatalog | PropertiesResponse,
@@ -23,6 +25,8 @@ export class PropertySession {
       if (initial.job.id !== jobId || initial.job.status !== "parsed" || !Number.isInteger(initial.revision)
           || initial.job.result_revision !== initial.revision) throw new Error("The result catalog does not match this calculation.");
       this.catalog = markWorkbenchSnapshot(initial);
+      if (initial.table_queries?.schema === "orca-workbench/table-query.v1") this.tableSource = new TableQuerySource(initial, signal,
+        getPropertyTableQuery, () => this.snapshot.properties);
       markWorkbenchSnapshot(initial.job);
       this.snapshot = adoptPropertySnapshot({property_keys: initial.property_keys, properties: {}, catalog: initial,
         retained_backend_sections: initial.retained_backend_sections, retained_backend_note: initial.retained_backend_note});

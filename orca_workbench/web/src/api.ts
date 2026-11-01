@@ -110,6 +110,7 @@ export type PropertyCatalog = {
   property_keys: string[];
   sections: Array<{key: string; kind: "object" | "array" | "scalar"; fields: string[]}>;
   tables: PropertyTableDescriptor[];
+  table_queries?: {schema: "orca-workbench/table-query.v1"; max_page_size: number};
   retained_backend_sections?: string[];
   retained_backend_note?: string;
 };
@@ -121,6 +122,11 @@ export type PropertyTablePage = {
   schema: "orca-workbench/property-table.v1"; revision: number;
   table: PropertyTableDescriptor; offset: number; limit: number; total_rows: number;
   source_rows: number[]; rows: Record<string, unknown>[];
+};
+export type TableQuery = {text: string; sort: string | null; descending: boolean};
+export type PropertyTableQueryPage = Omit<PropertyTablePage, "schema"> & {
+  schema: "orca-workbench/property-table-query.v1"; matched_rows: number;
+  query: TableQuery & {schema: "orca-workbench/table-query.v1"};
 };
 
 export type GeometryRendererStatus = {
@@ -363,6 +369,13 @@ export function getPropertyScope(jobId: string, revision: number, keys: string[]
 export function getPropertyTable(jobId: string, revision: number, table: string, offset = 0, limit = 200, signal?: AbortSignal) {
   const query = new URLSearchParams({table, revision: String(revision), offset: String(offset), limit: String(limit)});
   return request<PropertyTablePage>(`/api/jobs/${jobId}/properties?${query}`, {signal});
+}
+export function getPropertyTableQuery(jobId: string, revision: number, table: string, spec: TableQuery,
+  offset = 0, limit = 50, signal?: AbortSignal) {
+  const query = new URLSearchParams({view: "table-query", table, revision: String(revision),
+    offset: String(offset), limit: String(limit), q: spec.text, descending: String(spec.descending)});
+  if (spec.sort !== null) query.set("sort", spec.sort);
+  return request<PropertyTableQueryPage>(`/api/jobs/${jobId}/properties?${query}`, {signal});
 }
 
 export function renderGeometry(jobId: string, options: GeometryRenderOptions) {

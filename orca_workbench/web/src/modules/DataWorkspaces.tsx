@@ -1,4 +1,9 @@
 import { DomainEmpty } from "./ModulePanels";
+import type { PropertyCatalog } from "../api";
+import type { TablePageSource } from "../workbenchModules/tableQuerySource";
+import { tableBlockTitle } from "../workbenchModules/tableBlocks";
+import { emptyTableQuery } from "../workbenchModules/tableGridModel";
+import { useTablePage } from "../workbenchModules/useTablePage";
 import { TablePreview } from "./ModulePanels";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import type { ExportOptions, PropertiesResponse, ProvenanceResponse, SnapshotResponse, WorkbenchJob } from "../api";
@@ -69,28 +74,67 @@ export function DomainWorkspace({
   );
 }
 
-export function TablesWorkspace({ tables }: { tables: TableDataset[] }) {
+type LibraryTable = TableDataset & {rowCount?: number};
+const tableRowCount = (table: LibraryTable) => table.rowCount ?? table.rows.length;
+
+export function TablesWorkspace({tables, catalog, visibleKeys = [], source}: {
+  tables: TableDataset[]; catalog?: PropertyCatalog; visibleKeys?: string[]; source?: TablePageSource;
+}) {
+  const library = useMemo<LibraryTable[]>(() => source && catalog
+    ? catalog.tables.filter(table => visibleKeys.includes(table.propertyKey)).map(table => ({
+      id: table.id, propertyKey: table.propertyKey, path: table.path, columns: table.columns, rows: [],
+      title: tableBlockTitle(table.propertyKey, table.segments, table.block), block: table.block, rowCount: table.row_count
+    })) : tables, [tables, catalog, visibleKeys, source]);
   const [activeTableId, setActiveTableId] = useState("");
-  const filter = "";
-  const activeTable = tables.find((table) => table.id === activeTableId) ?? tables[0] ?? null;
+  const activeTable = library.find(table => table.id === activeTableId) ?? library[0] ?? null;
+  if (!activeTable) return <DomainEmpty title="No table-like parsed data" body="Select properties that contain row data, such as geometries, populations, spectra, states, or orbital tables." />;
+  return <div className="tables-workspace" data-source-mode={source ? "paged" : "complete"}>
+    <nav className="dataset-list" aria-label="Available parsed tables">
+      {library.map(table => <button type="button" key={table.id}
+        className={table.id === activeTable.id ? "dataset-card active" : "dataset-card"} onClick={() => setActiveTableId(table.id)}>
+        <strong>{table.title}</strong><span>{tableRowCount(table)} row(s), {table.columns.length} column(s)</span>
+        <small>{classifyTableFamily(table)} / {table.path}</small>
+      </button>)}
+    </nav>
+    <section className="table-canvas">
+      <TablePreview key={activeTable.id} table={activeTable} maxRows={50} source={source} />
+      <TableDetails key={`${activeTable.id}-details`} activeTable={activeTable} tables={library} source={source} onSelect={setActiveTableId} />
+    </section>
+  </div>;
+}
+
+function TableDetails({activeTable, tables, source, onSelect}: {
+  activeTable: TableDataset; tables: LibraryTable[]; source?: TablePageSource; onSelect: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return <details className="module-context-details" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Table structure and source details</summary>
+    {open && <CompleteTableDetails activeTable={activeTable} tables={tables} source={source} onSelect={onSelect} />}
+  </details>;
+}
+function CompleteTableDetails({activeTable: metadata, tables, source, onSelect}: {
+  activeTable: TableDataset; tables: LibraryTable[]; source?: TablePageSource; onSelect: (id: string) => void;
+}) {
+  const loaded = useTablePage(source, metadata.id, emptyTableQuery, 0, 2000, true);
+  if (source && !loaded.data) return <div data-table-details={loaded.error ? "error" : "loading"} aria-busy={loaded.busy}>
+    {loaded.error ? <><p role="alert">{loaded.error}</p><button type="button" onClick={loaded.retry}>Retry table details</button></>
+      : <p>Loading the complete table for its source details…</p>}
+  </div>;
+  const activeTable = loaded.data ? {...metadata, rows: loaded.data.rows, sourceRows: loaded.data.source_rows} : metadata;
+  return <TableStructureDetails activeTable={activeTable} tables={tables} setActiveTableId={onSelect} />;
+}
+function TableStructureDetails({activeTable, tables, setActiveTableId}: {
+  activeTable: TableDataset; tables: LibraryTable[]; setActiveTableId: (id: string) => void;
+}) {
   const familySummaries = useMemo(() => buildTableFamilySummaries(tables), [tables]);
-
-  useEffect(() => {
-    if (tables.length && !tables.some((table) => table.id === activeTableId)) {
-      setActiveTableId(tables[0].id);
-    }
-  }, [activeTableId, tables]);
-
-  if (!activeTable) {
-    return <DomainEmpty title="No table-like parsed data" body="Select properties that contain row data, such as geometries, populations, spectra, states, or orbital tables." />;
-  }
+  const filter = "";
   const rows = activeTable.rows;
   const columnProfiles = buildTableColumnProfiles(activeTable);
   const activeFamily = classifyTableFamily(activeTable);
   const numericColumns = columnProfiles.filter((column) => column.numericCount > 0);
   const missingCells = columnProfiles.reduce((sum, column) => sum + column.missingCount, 0);
   const totalCells = Math.max(1, activeTable.rows.length * Math.max(1, activeTable.columns.length));
-  const rowCount = tables.reduce((sum, table) => sum + table.rows.length, 0);
+  const rowCount = tables.reduce((sum, table) => sum + tableRowCount(table), 0);
   const totalColumns = tables.reduce((sum, table) => sum + table.columns.length, 0);
   const exportFilename = `${safeFileName(activeTable.title)}.csv`;
   const tableProtocolManifest = buildTableReuseProtocolManifest({
@@ -109,26 +153,7 @@ export function TablesWorkspace({ tables }: { tables: TableDataset[] }) {
     totalColumns
   });
   const tableProtocolText = JSON.stringify(tableProtocolManifest, null, 2);
-  return (
-    <div className="tables-workspace">
-      <nav className="dataset-list" aria-label="Available parsed tables">
-        {tables.map((table) => (
-          <button
-            type="button"
-            key={table.id}
-            className={table.id === activeTable.id ? "dataset-card active" : "dataset-card"}
-            onClick={() => setActiveTableId(table.id)}
-          >
-            <strong>{table.title}</strong>
-            <span>{table.rows.length} row(s), {table.columns.length} column(s)</span>
-            <small>{classifyTableFamily(table)} / {table.path}</small>
-          </button>
-        ))}
-      </nav>
-      <section className="table-canvas">
-        <TablePreview table={activeTable} maxRows={50} />
-        <details className="module-context-details">
-          <summary>Table structure and source details</summary>
+  return <div data-table-details="ready">
         <div className="table-hero-panel">
           <div className="canvas-toolbar">
             <div>
@@ -277,10 +302,7 @@ export function TablesWorkspace({ tables }: { tables: TableDataset[] }) {
           </div>
         </div>
 
-        </details>
-      </section>
-    </div>
-  );
+  </div>;
 }
 
 function buildTableFamilySummaries(tables: TableDataset[]): TableFamilySummary[] {
@@ -290,12 +312,12 @@ function buildTableFamilySummaries(tables: TableDataset[]): TableFamilySummary[]
     const current = summaries.get(family);
     if (current) {
       current.count += 1;
-      current.rows += table.rows.length;
+      current.rows += tableRowCount(table);
     } else {
       summaries.set(family, {
         family,
         count: 1,
-        rows: table.rows.length,
+        rows: tableRowCount(table),
         representative: compactTableTitle(table.title)
       });
     }

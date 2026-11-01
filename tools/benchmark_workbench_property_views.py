@@ -93,6 +93,19 @@ def main() -> None:
                         "section": {"params": {"keys": section, "revision": revision}},
                         "table_page_200": {"params": {"table": largest["id"], "revision": revision, "limit": 200}},
                     })
+                    if catalog.get("table_queries", {}).get("schema") == "orca-workbench/table-query.v1":
+                        query = {"view": "table-query", "table": largest["id"], "revision": revision, "limit": 50}
+                        specs.update({
+                            "table_query_50": {"params": query},
+                            "table_sorted_50": {"params": {**query, "sort": largest["columns"][0]}},
+                            "table_search_50": {"params": {**query, "q": "absent_search_control_7d53"}},
+                        })
+                        row["cold_query_seconds"] = {}
+                        for key in ("table_query_50", "table_sorted_50", "table_search_50"):
+                            started = perf_counter()
+                            response = client.get(url, **specs[key])
+                            row["cold_query_seconds"][key] = perf_counter() - started
+                            response.raise_for_status()
                 samples = {key: [] for key in specs}
                 bodies = {}
                 names = list(specs)

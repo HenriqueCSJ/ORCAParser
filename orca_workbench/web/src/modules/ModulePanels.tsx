@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { TablePageSource } from "../workbenchModules/tableQuerySource";
+import { emptyTableQuery, normalizeTableQuery, queryTableRows } from "../workbenchModules/tableGridModel";
+import { useTablePage } from "../workbenchModules/useTablePage";
+import { WorkbenchHttpError } from "../api";
 import type { CSSProperties, ReactNode } from "react";
 import { WorkbenchPanel } from "./WorkbenchUi";
 import { buildModuleEvidenceReadiness } from "../workbenchModules/pluginArchitecture";
@@ -50,8 +54,9 @@ export function DomainEmpty({ title, body, fallback }: { title: string; body: st
   );
 }
 
-export function TablePreview({ table, maxRows, defaultColumns, onRowSelect, isRowSelected, selectionLabel = "Select", rowKey, renderCell, columnLabels = {} }: {
+export function TablePreview({ table, maxRows, defaultColumns, onRowSelect, isRowSelected, selectionLabel = "Select", rowKey, renderCell, columnLabels = {}, source }: {
   table: TableDataset;
+  source?: TablePageSource;
   maxRows: number;
   defaultColumns?: string[];
   onRowSelect?: (row: Record<string, unknown>) => void;
@@ -70,50 +75,72 @@ export function TablePreview({ table, maxRows, defaultColumns, onRowSelect, isRo
   useEffect(() => { setRowLimit(maxRows); setQuery(""); setPage(0); setSort(null); setColumns(initialColumns()); }, [maxRows, table.id]);
   const heading = (column: string) => columnLabels[column] ?? column.replace(/_/g, " ").replace(/^./, char => char.toUpperCase());
   const selectedColumns = table.columns.filter(column => columns.includes(column));
-  const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return term ? table.rows.filter(row => table.columns.some(key => {
-      const value = row[key];
-      return (value !== null && typeof value === "object" ? JSON.stringify(value) : String(value ?? "")).toLowerCase().includes(term);
-    })) : table.rows;
-  }, [table.rows, table.columns, query]);
-  const sorted = useMemo(() => sort ? filtered.slice().sort((left, right) => {
-    const a = left[sort.column], b = right[sort.column];
-    if (a === null || a === undefined) return b === null || b === undefined ? 0 : 1;
-    if (b === null || b === undefined) return -1;
-    const comparison = typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true });
-    return sort.descending ? -comparison : comparison;
-  }) : filtered, [filtered, sort]);
-  const limit = rowLimit === "all" ? Math.max(sorted.length, 1) : Math.max(rowLimit, 1);
-  const pageCount = Math.max(1, Math.ceil(sorted.length / limit));
+  const spec = normalizeTableQuery({text: query, sort: sort?.column ?? null, descending: sort?.descending ?? false});
+  const requestLimit = rowLimit === "all" ? 10000 : Math.max(rowLimit, 1);
+  const remote = useTablePage(source, table.id, spec, page * requestLimit, requestLimit, rowLimit === "all");
+  const sorted = useMemo(() => source ? [] : queryTableRows(table.rows, table.columns, spec),
+    [source, table.rows, table.columns, spec.text, spec.sort, spec.descending]);
+  const matchingRows = source ? remote.data?.matched_rows ?? 0 : sorted.length;
+  const totalRows = source ? source.catalog.tables.find(item => item.id === table.id)?.row_count ?? 0 : table.rows.length;
+  const limit = rowLimit === "all" ? Math.max(matchingRows, 1) : requestLimit;
+  const pageCount = Math.max(1, Math.ceil(matchingRows / limit));
   const currentPage = Math.min(page, pageCount - 1);
-  const visibleRows = sorted.slice(currentPage * limit, (currentPage + 1) * limit);
+  const visibleRows = source ? remote.data?.rows ?? [] : sorted.slice(currentPage * limit, (currentPage + 1) * limit);
+  const exportKey = JSON.stringify([table.id, spec, selectedColumns]);
+  const exportOwner = useMemo(() => ({controller: null as AbortController | null}), [source, exportKey]);
+  const currentExportOwner = useRef(exportOwner); currentExportOwner.current = exportOwner;
+  const [exportState, setExportState] = useState<{owner: typeof exportOwner; busy: boolean; error?: string; conflict?: boolean} | null>(null);
+  useEffect(() => () => exportOwner.controller?.abort(), [exportOwner]);
+  const exporting = exportState?.owner === exportOwner && exportState.busy;
+  const exportError = exportState?.owner === exportOwner ? exportState.error : undefined;
+  async function exportRows(filtered: boolean) {
+    const filename = `${safeFileName(table.title)}${filtered ? "-filtered" : ""}.csv`;
+    const wantedColumns = filtered ? selectedColumns : table.columns;
+    if (!source) {downloadCsv(filename, filtered ? sorted : table.rows, wantedColumns); return;}
+    exportOwner.controller?.abort();
+    const controller = new AbortController(); exportOwner.controller = controller;
+    const ownsExport = () => currentExportOwner.current === exportOwner && exportOwner.controller === controller
+      && !source.signal.aborted && !controller.signal.aborted;
+    setExportState({owner: exportOwner, busy: true});
+    try {
+      const complete = await source.complete(table.id, filtered ? spec : emptyTableQuery, controller.signal);
+      if (ownsExport()) {downloadCsv(filename, complete.rows, wantedColumns); setExportState({owner: exportOwner, busy: false});}
+    } catch (error) {
+      if (ownsExport()) setExportState({owner: exportOwner, busy: false, error: error instanceof Error ? error.message : String(error),
+        conflict: error instanceof WorkbenchHttpError && error.status === 409});
+    }
+  }
   const choices = Array.from(new Set([maxRows, 25, 50, 100, 250, 500])).filter(n => n > 0).sort((a,b) => a-b);
-  return <WorkbenchPanel className="table-preview">
+  return <WorkbenchPanel className="table-preview" data-table-id={table.id} data-state={remote.error ? "error" : remote.busy ? "loading" : "ready"} aria-busy={remote.busy}>
     <div className="canvas-toolbar"><h3>{table.title}</h3><div className="table-preview-actions">
       <label>Search <input value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} aria-label={`Search ${table.title}`} placeholder="Find a value" /></label>
       <label>Rows <select aria-label={`Rows shown for ${table.title}`} value={rowLimit} onChange={e => { setRowLimit(e.target.value === "all" ? "all" : Number(e.target.value)); setPage(0); }}>
-        {choices.map(n => <option key={n} value={n}>{n}</option>)}<option value="all">All {filtered.length}</option>
+        {choices.map(n => <option key={n} value={n}>{n}</option>)}<option value="all">All {matchingRows}</option>
       </select></label>
       <details className="table-column-picker"><summary>Columns {selectedColumns.length}/{table.columns.length}</summary><div>
         <button type="button" onClick={() => setColumns(table.columns)}>Show all columns</button>
         {table.columns.map(column => <label key={column} title={column}><input type="checkbox" checked={columns.includes(column)} onChange={e => setColumns(current => e.target.checked ? [...current,column] : current.filter(c => c !== column))} />{heading(column)}</label>)}
       </div></details>
-      <button type="button" onClick={() => downloadCsv(`${safeFileName(table.title)}.csv`, table.rows, table.columns)}>Export table</button>
-      {(query || sort || selectedColumns.length !== table.columns.length) && <button type="button" disabled={!selectedColumns.length} onClick={() => downloadCsv(`${safeFileName(table.title)}-filtered.csv`, sorted, selectedColumns)}>Export filtered CSV</button>}
+      <button type="button" disabled={exporting || remote.busy || Boolean(remote.error)} onClick={() => void exportRows(false)}>Export table</button>
+      {(query || sort || selectedColumns.length !== table.columns.length) && <button type="button" disabled={!selectedColumns.length || exporting || remote.busy || Boolean(remote.error)} onClick={() => void exportRows(true)}>Export filtered CSV</button>}
     </div></div>
+    {remote.busy && <p role="status">Loading table data…</p>}
+    {remote.error && <div><p role="alert">{remote.error}</p><button type="button" onClick={remote.retry}>Retry table data</button></div>}
+    {exporting && <p role="status">Preparing the complete table export…</p>}
+    {exportError && <div><p role="alert">{exportError}</p>{exportState?.conflict && source?.refresh
+      && <button type="button" onClick={source.refresh}>Reload results</button>}</div>}
     {!selectedColumns.length && <p className="quiet-text">Select at least one column to inspect or export this filtered view.</p>}
     <div className="mini-table-wrap" tabIndex={0} role="region" aria-label={`${table.title} data`}>
       <table className="mini-table"><caption className="sr-only">{table.title}</caption><thead><tr>{onRowSelect && <th scope="col">Selection</th>}{selectedColumns.map(column => <th scope="col" key={column} title={column} aria-sort={sort?.column === column ? sort.descending ? "descending" : "ascending" : "none"}><button type="button" className="table-sort-button" onClick={() => { setSort(current => current?.column === column ? current.descending ? null : { column, descending: true } : { column, descending: false }); setPage(0); }} aria-label={`Sort ${table.title} by ${heading(column)}`}>{heading(column)}{sort?.column === column ? sort.descending ? " ↓" : " ↑" : ""}</button></th>)}</tr></thead>
-        <tbody>{visibleRows.map((row,index) => <tr key={rowKey?.(row, currentPage * limit + index) ?? `${table.id}-${currentPage * limit + index}`} data-selected={isRowSelected?.(row) ? "true" : undefined}>{onRowSelect && <td><button type="button" aria-pressed={isRowSelected?.(row) ?? false} onClick={() => onRowSelect(row)}>{selectionLabel}</button></td>}{selectedColumns.map(column => {
+        <tbody>{visibleRows.map((row,index) => <tr key={rowKey?.(row, currentPage * limit + index) ?? `${table.id}-${currentPage * limit + index}`} data-source-row={remote.data?.source_rows[index]} data-selected={isRowSelected?.(row) ? "true" : undefined}>{onRowSelect && <td><button type="button" aria-pressed={isRowSelected?.(row) ?? false} onClick={() => onRowSelect(row)}>{selectionLabel}</button></td>}{selectedColumns.map(column => {
           const value = row[column];
           const full = value === null || value === undefined ? "Not reported" : typeof value === "object" ? JSON.stringify(value) : String(value);
           return <td key={column} title={full} className={typeof value === "number" ? "numeric-cell" : undefined}>{renderCell ? renderCell(value, column, row) : typeof value === "object" && value !== null ? <details><summary>{shortValue(value)}</summary><pre>{full}</pre></details> : full}</td>;
         })}</tr>)}</tbody>
       </table>
     </div>
-    <p className="quiet-text table-note">Showing {visibleRows.length} of {filtered.length} matching rows ({table.rows.length} total), {selectedColumns.length} of {table.columns.length} columns. Export table includes all rows and columns.</p>
-    {pageCount > 1 && <div className="table-preview-actions" role="group" aria-label={`Pages for ${table.title}`}><button type="button" disabled={currentPage === 0} onClick={() => setPage(0)}>First page</button><button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous page</button><span>Page {currentPage + 1} of {pageCount}</span><button type="button" disabled={currentPage === pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next page</button><button type="button" disabled={currentPage === pageCount - 1} onClick={() => setPage(pageCount - 1)}>Last page</button></div>}
+    <p className="quiet-text table-note">Showing {visibleRows.length} of {matchingRows} matching rows ({totalRows} total), {selectedColumns.length} of {table.columns.length} columns. Export table includes all rows and columns.</p>
+    {pageCount > 1 && <div className="table-preview-actions" role="group" aria-label={`Pages for ${table.title}`}><button type="button" disabled={remote.busy || currentPage === 0} onClick={() => setPage(0)}>First page</button><button type="button" disabled={remote.busy || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous page</button><span>Page {currentPage + 1} of {pageCount}</span><button type="button" disabled={remote.busy || currentPage === pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next page</button><button type="button" disabled={remote.busy || currentPage === pageCount - 1} onClick={() => setPage(pageCount - 1)}>Last page</button></div>}
   </WorkbenchPanel>;
 }
 

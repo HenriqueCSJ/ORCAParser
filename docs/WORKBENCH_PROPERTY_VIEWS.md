@@ -2,9 +2,9 @@
 
 Milestone 4B1 supplies the server protocol; 4B2 adopts catalog-first loading and
 complete section scopes in scientific views. Parser plugins remain the owners
-of scientific values; these projections never calculate quantities. The general
-table explorer still loads complete sections for its current global operations;
-client table paging remains required in substep 4B3.
+of scientific values; these projections never calculate quantities. Milestone
+4B3B connects the general explorer to versioned global table queries and pages.
+Large first-activation scientific section payloads remain separate work.
 
 ## Negotiation and compatibility
 
@@ -16,7 +16,7 @@ New clients first send `X-Workbench-View: catalog` on that same URL. A compatibl
 server returns `schema: orca-workbench/property-catalog.v1`. An older server can
 ignore the header and return the complete legacy response; clients must detect
 that response and use it directly. `view=catalog` is also supported. Conflicting
-header/query views return 400. Unknown or incompatible parameters return 400.
+header/query views return 400. Unknown property views and incompatible parameters return 400.
 
 The catalog contains:
 
@@ -88,6 +88,68 @@ ordinal (`propertyKey:path:ordinal`), not the current scope/page ordinal.
 Serialization and cache rehydration must preserve nonnumeric object member order
 to retain existing table/column identities. Sorting canonical JSON is suitable
 for value comparisons, not for reconstructing an ordered live response.
+
+## Global table queries
+
+Catalogs may advertise `table_queries: {schema: "orca-workbench/table-query.v1",
+max_page_size: 10000}`. Only clients receiving this capability use
+`view=table-query&revision=R&table=ID&offset=0&limit=50&q=TEXT&sort=COLUMN&descending=false`.
+The existing `view=table` and default full response retain their original shapes.
+Non-default query parameters are rejected on other views; invalid columns/directions return
+400. Query text is limited to 1000 characters. Offsets/limits use the same ranges
+as ordinary pages.
+
+`orca-workbench/property-table-query.v1` contains the original descriptor,
+revision, total_rows, rows and source_rows, plus matched_rows and
+`query: {schema: "orca-workbench/table-query.v1", text, sort, descending}`.
+Text is trimmed with browser whitespace rules and lowercased. Filtering examines
+every original column, including hidden columns and compact nested JSON. Search
+and sorting precede paging over the complete table; an empty result or an offset
+beyond its last match returns no rows. Records, missing fields and source array
+positions remain unchanged.
+
+The common local grid and server use one portable ordering contract rather than
+operating-system locale collation: ascending native numbers compare numerically
+before labels; labels use case-insensitive UTF-16 order with natural ASCII digit
+runs (leading zeros tie). Structured objects are categorical labels, not code;
+arrays join their labels. Descending reverses nonmissing values; absent/null
+values remain last in both directions. Equal values retain original source order.
+Numeric-looking strings remain strings; source quantities are never coerced or
+rescaled. This deliberately replaces the former host-locale-dependent label
+ordering while keeping numeric ordering and missing-last behavior.
+
+Each result caches at most eight query indexes and 250,000 source positions
+(8-byte indices, plus container overhead). Oversized indexes are computed without
+retention. Only cold builds serialize; a short separate cache lock lets prepared
+pages remain available during another build. Result publication/progress use
+their independent locks. The route rechecks the publication after the query and
+returns 409 after replacement. No scientific records are copied into that cache.
+
+The client retains up to four small pages/2000 records per activation. It shares
+matching pending requests, validates descriptor/query/revision/length/source
+positions, bounds timeouts and clears caches on activation cancellation. Page
+data stays outside the scientific property map. A complete section already
+loaded by another view supplies its exact canonical records, with no table
+request; local queries use the same grid owner and a bounded source-index cache.
+This is an access cache, not the later cross-activation canonical result cache.
+
+Tables navigation/counts use catalog descriptors. The shared grid retains its
+columns, search, sorting, page/All controls, native source positions and complete
+CSV routes. Full/filtered exports collect all required pages before downloading;
+table/query/column/job changes suppress old success and error callbacks. Closing
+a complete-read observer stops further pages without cancelling shared requests.
+Client-assembled complete results use `CompleteTableData`, not a transport page
+with a misleading offset/limit or wire schema.
+One automatic revision refresh remains bounded; explicit retry after another
+409 reloads the catalog. Ordinary page/details retries remain independent.
+
+Closed source details no longer scan all cells. Opening them loads only the
+selected complete table before computing its existing profiles and protocol;
+closing or changing selection discards their UI ownership. Older catalogs without
+the capability still load complete sections, and older full-response servers
+retain their existing compatibility path. Page/count limits do not bound the
+byte size of a single nested record; explicit All/details/exports may still be
+large and remain targets for later worker/rendering work.
 
 ## Client publication and plugin requirements
 
@@ -176,3 +238,14 @@ source positions and counts. `tests/test_workbench_property_views.py` covers
 protocol validation, precision, mixed/nested arrays, plugin keys, reuse, retry
 and forced concurrent replacement. Scientific artifact approval is separate
 from these software correctness checks.
+
+`tools/validate_workbench_table_queries.py` and
+`web/tests/workbench-table-query-fixtures.cjs` compare global query positions
+through the actual Python and JS owners for every retained table, plus numeric/
+nested-JSON cell spelling controls. `tests/test_workbench_table_queries.py` covers
+complete global results, cache limits/deduplication, prepared-page availability
+during a cold build and replacement races. `web/tests/workbench-paged-tables-ui.cjs`
+covers complete exports, canonical reuse, late success/error, revision retry,
+lazy profiles and both compatibility paths. `web/tests/workbench-tables-benchmark.cjs`
+measures real saved response loading against arbitrary source checkpoints; all
+fixtures/reports remain external and no ORCA parsing/calculations are run.

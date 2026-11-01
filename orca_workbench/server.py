@@ -515,6 +515,9 @@ def create_app() -> FastAPI:
         revision: int | None = Query(default=None, ge=0),
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=200, ge=1, le=10000),
+        q: str = Query(default="", max_length=1000),
+        sort: str | None = None,
+        descending: bool = False,
     ) -> dict[str, Any]:
         job = _get_existing_job(app, job_id)
         if view is not None and view_header is not None and view != view_header:
@@ -522,10 +525,11 @@ def create_app() -> FastAPI:
         mode = view if view is not None else view_header
         if mode is None:
             mode = "table" if table is not None else "scope" if keys is not None else "full"
-        if mode not in {"full", "catalog", "scope", "table"}:
+        if mode not in {"full", "catalog", "scope", "table", "table-query"}:
             raise HTTPException(status_code=400, detail="Unknown property view.")
-        if ((keys is not None and mode != "scope") or (table is not None and mode != "table")
-                or (mode != "table" and (offset != 0 or limit != 200))):
+        if ((keys is not None and mode != "scope") or (table is not None and mode not in {"table", "table-query"})
+                or (mode not in {"table", "table-query"} and (offset != 0 or limit != 200))
+                or (mode != "table-query" and (q or sort is not None or descending))):
             raise HTTPException(status_code=400, detail="Parameters do not match the requested property view.")
         if mode == "full":
             if revision is not None:
@@ -538,7 +542,7 @@ def create_app() -> FastAPI:
             return _parsed_property_payload(result.data)
         if mode != "catalog" and revision is None:
             raise HTTPException(status_code=400, detail="A result revision is required. Load the catalog first.")
-        if mode == "table" and table is None:
+        if mode in {"table", "table-query"} and table is None:
             raise HTTPException(status_code=400, detail="A table ID is required.")
         with job._lock:
             if revision is not None and revision != job._result_revision:
@@ -551,9 +555,16 @@ def create_app() -> FastAPI:
         if index.catalog["job"]["status"] != "parsed":
             raise HTTPException(status_code=409, detail="Job has no parsed result. Reload the property catalog.")
         try:
-            return index.scope(keys) if mode == "scope" else index.table(table, offset, limit)
+            response = (index.scope(keys) if mode == "scope" else index.query_table(table, offset, limit, q, sort, descending)
+                        if mode == "table-query" else index.table(table, offset, limit))
+            with job._lock:
+                if revision != job._result_revision:
+                    raise HTTPException(status_code=409, detail="The result changed. Reload the property catalog.")
+            return response
         except KeyError as exc:
             raise HTTPException(status_code=400 if mode == "scope" else 404, detail=str(exc.args[0])) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/jobs/{job_id}/render/geometry")
     def render_job_geometry(job_id: str, request: GeometryRenderRequest) -> dict[str, Any]:

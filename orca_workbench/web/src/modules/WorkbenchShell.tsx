@@ -13,6 +13,7 @@ import { getWorkbenchModulePlugin } from "../workbenchModules/pluginArchitecture
 import type { TableDataset, WorkbenchModuleContext, WorkbenchModulePlugin } from "../workbenchModules/types";
 import { WORKBENCH_INTERFACE_CONTRACT } from "../workbenchModules/types";
 import { DomainWorkspace } from "./DataWorkspaces";
+import type { TablePageSource } from "../workbenchModules/tableQuerySource";
 import { ActiveModuleContractPanel, StatusPill } from "./ModulePanels";
 import { formatPropertyTitle } from "./workbenchShared";
 
@@ -231,7 +232,8 @@ export function WorkspaceContent({
   exportOptions,
   plugins,
   onNavigate,
-  ensureProperties
+  ensureProperties,
+  tableSource
 }: {
   activeView: WorkspaceView;
   job: WorkbenchJob | null;
@@ -247,6 +249,7 @@ export function WorkspaceContent({
   plugins: WorkbenchModulePlugin[];
   onNavigate?: (view: WorkspaceView) => void;
   ensureProperties?: (keys: readonly string[]) => Promise<PropertiesResponse>;
+  tableSource?: TablePageSource;
 }) {
   if (!job && activeView !== "density") {
     return <WelcomeCanvas />;
@@ -267,6 +270,7 @@ export function WorkspaceContent({
           {modulePlugin.render({
             onNavigate,
             ensureProperties,
+            tableSource,
             job,
             properties,
             visibleKeys,

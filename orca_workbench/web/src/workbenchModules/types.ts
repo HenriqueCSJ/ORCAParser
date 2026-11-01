@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { ExportOptions, PropertiesResponse, PropertyCatalog, PropertyTableBlock, ProvenanceResponse, SnapshotResponse, WorkbenchJob } from "../api";
+import type { TablePageSource } from "./tableQuerySource";
 
 export type BuiltinWorkbenchModuleId =
   | "overview"
@@ -82,6 +83,7 @@ export type WorkbenchModuleContext = {
 // Plugin renderers receive the parser-backed context plus host callbacks. They
 // should present tools and evidence, while ORCA Parser remains the extraction layer.
 export type WorkbenchModuleRenderProps = WorkbenchModuleContext & {
+  tableSource?: TablePageSource;
   ensureProperties?: (keys: readonly string[]) => Promise<PropertiesResponse>;
   onNavigate?: (view: WorkbenchModuleId) => void;
   focusedProperty: string;

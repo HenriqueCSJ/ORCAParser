@@ -6,6 +6,8 @@ export { adoptPropertySnapshot, markWorkbenchSnapshot, isWorkbenchSnapshot, memo
 export { evaluateWorkbenchModule } from "./moduleCapabilities";
 export { moduleDataState } from "./moduleLoading";
 export type { PropertyCatalog, PropertyTableDescriptor, PropertyTableBlock } from "../api";
+export type { TableQuery, PropertyTableQueryPage } from "../api";
+export type { TablePageSource, CompleteTableData } from "./tableQuerySource";
 export { WorkbenchPanel, WorkbenchToolbar, WorkbenchField, WorkbenchNotice } from "../modules/WorkbenchUi";
 export { DomainEmpty, TablePreview, ModuleAuditDrawer, SummaryField, Metric } from "../modules/ModulePanels";
 export { SpectraMasterWorkbench } from "../modules/SpectraMasterWorkbench";

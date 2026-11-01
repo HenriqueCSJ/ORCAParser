@@ -267,6 +267,7 @@ import {
 } from "./workbenchModules/moduleSelectors";
 import type { TableDataset } from "./workbenchModules/types";
 import { PropertySession } from "./workbenchModules/propertySession";
+import { withTableErrors } from "./workbenchModules/tableQuerySource";
 import { moduleDataState } from "./workbenchModules/moduleLoading";
 import {
   defaultExportOptions,
@@ -492,7 +493,8 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
   renderEpr: ({ properties, visibleKeys, tables }) => (
     <EprWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
-  renderTables: ({ tables }) => <TablesWorkspace tables={tables} />,
+  renderTables: ({ tables, properties, visibleKeys, tableSource }) => <TablesWorkspace tables={tables}
+    catalog={properties?.catalog} visibleKeys={visibleKeys} source={tableSource} />,
   renderProvenance: ({ job, properties, visibleKeys, tables, provenance, snapshots }) => (
     <ProvenanceWorkspace
       job={job as WorkbenchJob}
@@ -789,6 +791,11 @@ function App() {
     catch (error) { refreshChangedResult(error, session); throw error; }
   }, [session, refreshChangedResult]);
   const exportSelection = useRef({session, keys: visibleKeys});
+  const tableSource = useMemo(() => session?.tableSource
+    ? withTableErrors(session.tableSource, error => {refreshChangedResult(error, session);}, () => {
+      if (!session.signal.aborted) {automaticRefreshUsed.current = false; setDetailRetry(value => value + 1);}
+    }) : undefined,
+    [session, refreshChangedResult]);
   exportSelection.current = {session, keys: visibleKeys};
   async function exportSelectionData(format: "json" | "csv") {
     if (!session) return;
@@ -1089,6 +1096,7 @@ function App() {
             exportOptions={exports}
             plugins={WORKBENCH_MODULE_PLUGINS}
             ensureProperties={ensureProperties}
+            tableSource={tableSource}
           />}
         </main>
 

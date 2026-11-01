@@ -184,7 +184,8 @@ export function createWorkbenchModuleRegistry(bindings: WorkbenchModuleRegistryB
       render: bindings.renderEpr
     }),
     defineWorkbenchModule("tables", {
-      count: ({ tables }) => tables.length,
+      count: ({ tables, properties, visibleKeys }) => properties?.catalog?.table_queries?.schema === "orca-workbench/table-query.v1"
+        ? properties.catalog.tables.filter(table => visibleKeys.includes(table.propertyKey)).length : tables.length,
       render: bindings.renderTables
     }),
     defineWorkbenchModule("provenance", {

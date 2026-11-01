@@ -1,10 +1,10 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
 /** Shared application furniture. Scientific content and severity remain plugin-owned. */
-export function WorkbenchPanel({ title, description, actions, children, className = "" }: {
+export function WorkbenchPanel({ title, description, actions, children, className = "", ...attributes }: {
   title?: string; description?: string; actions?: ReactNode; children: ReactNode; className?: string;
-}) {
-  return <section className={`wb-panel ${className}`}>
+} & Omit<HTMLAttributes<HTMLElement>, "title">) {
+  return <section {...attributes} className={`wb-panel ${className}`}>
     {(title || description || actions) && <div className="wb-panel-header">
       <div>{title && <h3>{title}</h3>}{description && <p>{description}</p>}</div>
       {actions && <div className="wb-actions">{actions}</div>}

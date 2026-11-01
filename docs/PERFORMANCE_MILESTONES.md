@@ -531,11 +531,128 @@ main thread. Isolated independent-file workers remain milestone 6, browser
 workers milestone 7. One browser execution worker assisted this iteration;
 accepted benchmarks ran without other root/worker tests or builds alongside.
 
+## Milestone 4B3B — versioned table pages and global operations
+
+Status: verified, checkpoint `checkpoint/performance-m4b3b-20261031`.
+The general table explorer now consumes pages; large first-activation scientific
+sections and the remaining performance milestones are still required.
+
+An optional catalog capability enables `view=table-query`. Filtering/sorting
+operate on every original record before paging, with complete columns, native
+source positions and a revision anchor. Old full/scope/table response shapes
+remain intact. The portable local/server ordering contract is documented in
+`WORKBENCH_PROPERTY_VIEWS.md`: numeric values sort numerically, labels use stable
+case-insensitive natural ordering rather than host-locale collation, and missing
+values stay last. Structured fields named `toString` remain data. No scientific
+values or parser algorithms were changed.
+
+The existing shared grid supplies search, sort, columns, page/All controls and
+full/filtered CSV. Tables counts/library use metadata and entry requests no
+complete sections. Source profiles/protocol are mounted only after their details
+panel opens, and then load only the selected complete table. If another view
+already owns a complete section, the provider reuses its exact records without
+table requests or a second scientific adaptation. No partial page is published
+as a scientific property section. Old catalogs lacking the capability use
+complete sections; older full-response backends remain supported.
+
+Per-result server caches retain at most eight queries/250,000 source positions,
+with no copied records. Separate build/cache locks deduplicate cold builds while
+letting prepared pages and job progress remain available. Publication changes
+invalidate the catalog/index and a post-query revision check rejects replacement.
+The client shares pending reads, retains at most four small pages/2000 records,
+and clears caches on activation cancellation. Local canonical query views are
+also bounded. Full reads stop requesting more pages when their observer closes;
+table/query/column/job changes suppress old export success/error. One automatic
+409 refresh remains bounded, and explicit retry after further replacements
+reloads the catalog (tested revisions 1 -> 2 -> 3).
+
+Root verification: 90 backend/service/progress/desktop tests; 26 model and 19
+browser instrument suites; final eight query-owner models and 20 paged browser
+checks. Tests cover hidden/nested off-page search, stable global sorting, complete
+5005-record page assembly, byte-exact full/filtered 2125/1063-record CSV, both
+fallbacks, canonical zero-refetch reuse, cache limits/deduplication, prepared-page
+availability during a blocked cold query, cancellation, replacement, retries and
+stale success/error. All 392 table views/28,211 records reconstruct unchanged.
+The actual JS/Python owners agree on 2352 complete global queries and 19,998
+numeric/nested-JSON text controls. All 27 shared scientific/navigation/audit model
+fingerprints match 4B3A; 78 scoped dependency and nine owner-model comparisons
+pass. TypeScript, production build and whitespace checks pass; the existing
+large-bundle warning remains. No source output, ORCA calculation or fresh parse
+was required for these retained-data controls.
+
+Quiet Edge/Vite comparisons use three isolated contexts per real fixture and
+pre-stringified, complete captured responses. Before is 4B3A (`ada3b2f`); both
+roots receive the same catalog metadata, with the older client ignoring the new
+capability. Rows/cells/source positions are checked after each measured phase.
+No other root/worker tests, builds or archiving ran alongside accepted timings.
+
+First Tables medians, before -> final after:
+
+- CASSCF 415.7 -> 138.3 ms; response body 4,652,262 -> 3923 bytes.
+- TDDFT 614.4 -> 154.7 ms; response body 8,444,845 -> 3609 bytes.
+- Frequencies 381.8 -> 172.4 ms; response body 3,543,486 -> 938 bytes.
+
+These final controls reduce first-table time by 55–75%, with over 99.9% fewer
+body bytes. The earlier quiet after control gave 172.5/191.2/206.0 ms (46–69%
+lower); it remains recorded rather than excluded. A cold, second/largest table
+now needs one small request (4283/5028/8585 bytes); previously every table had
+already been downloaded. Its first after control was 18–33 ms slower than the
+resident baseline; final medians 106.2/133.1/157.6 ms were near or below baseline
+115.3/135.7/166.6 ms. Do not claim universal faster navigation to a resident
+table. Final per-trial combined first+largest medians are 534.2 -> 244.5 ms,
+745.3 -> 287.8 ms and 547.3 -> 334.8 ms (39–61% lower); earlier control gains
+were 27–54%. Cached/canonical reopening and complete exports remain functional.
+
+All nine before and nine final after contexts pass without page, console,
+protocol or failed-request errors. All samples are retained, including the
+final TDDFT Overview first-trial 1930.5 ms outlier. Overview payloads are identical;
+no causal Overview improvement is claimed. Vite transforms, host scheduling and
+background load remain uncontrolled; local routes exclude parser, server cold
+indexing/encoding, compression and network delay. This is not a universal latency
+promise or a parsing speedup.
+
+Actual FastAPI replay separately reconstructs full sections and every original
+table. Legacy full/section/200-row page sizes are unchanged; catalog grows only
+81 bytes for capability metadata. New largest-table 50-row bodies are
+5028/4383/8603 bytes for TDDFT/CASSCF/frequencies. Warm query medians span
+3.88–12.99 ms. Cold page/sort/negative global-search controls span 4.61–27.36 ms.
+Frequency HTTP full/unchanged endpoint times vary substantially, so no causal
+gain/regression is attributed to those paths from this timing set.
+
+Accepted raw reports: `m4b3b-tables-before-quiet.json`,
+`m4b3b-tables-after-final-quiet.json`, `m4b3b-http-before-quiet.json` and
+`m4b3b-http-after-quiet.json`. The earlier after browser control is retained as
+`m4b3b-tables-after-quiet.json`. Reproduce with the new
+`web/tests/workbench-tables-benchmark.cjs`, extended HTTP benchmark,
+`tools/validate_workbench_table_queries.py` and
+`web/tests/workbench-table-query-fixtures.cjs`. Private fixtures/reports/build
+backups stay in the existing external performance directory. Root independently
+reviewed and reran the browser worker's bounded tests and timing harness.
+The last full UI recheck passed all 20 checks after a cold development-server
+navigation timeout was separated from unchanged 15-second interaction limits;
+failed setup now closes its context. The failed bootstrap receipt is retained.
+Final complete-read result typing was clarified and tested separately; it does
+not change the measured default page-loading path.
+
+The old 8788 backend/jobs remain intact; the new Python query backend was tested
+in fresh apps, not loaded into that retained process. Health/page/final compiled
+assets return 200; older-server fallback stays usable there. Paging activates on
+a fresh backend launch. Final compiled build backup is
+`m4b3b-frontend-dist-verified.zip`; the earlier archive is retained.
+
+Limits/next: a record can contain large nested arrays despite a row-count cap.
+Explicit All/details/exports still materialize the selected complete table.
+Oversized query indexes are not retained; cold builds serialize per result.
+General exploration no longer requires complete sections, but first CASSCF
+scientific analyses still transfer about 3.84 MB. Reduce those transfers with
+explicit completeness/ownership before progressing to canonical caching,
+isolated files, browser workers/rendering and lazy code. File parsing still has
+one worker; no unsafe parallel plugin execution was introduced.
+
 ## Next milestones
 
-4. Finish 4B3: named CASSCF absorption/CD coverage is verified in 4B3A. Connect
-   the general explorer to versioned table pages,
-   retaining global search/sort and complete exports, and reduce large first-
+4. Finish 4B3: named spectra (4B3A) and general table paging/global operations
+   (4B3B) are verified. Reduce large first-
    activation transfers without dropping scientific detail. Verified 4B1/4B2
    supply the server protocol, catalog-first views and client ownership; 4A
    handles shared derived models and deferred audit work.

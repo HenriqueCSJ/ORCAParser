@@ -116,6 +116,7 @@ class PropertyViewIndex:
     """
 
     def __init__(self, payload: dict[str, Any], revision: int, job: dict[str, Any]):
+        from .table_queries import QUERY_SCHEMA, TableQueryIndex
         self.revision = revision
         self._payload = payload
         self._tables: dict[str, _TableLocation] = {}
@@ -140,8 +141,10 @@ class PropertyViewIndex:
                 "fields": [name for name, _ in _json_members(value)] if isinstance(value, dict) else [],
             } for key, value in payload["properties"].items()],
             "tables": [location.descriptor for location in self._tables.values()],
+            "table_queries": {"schema": QUERY_SCHEMA, "max_page_size": 10000},
             **self._retained(),
         }
+        self._queries = TableQueryIndex(self._resolve_table)
 
     def _retained(self) -> dict[str, Any]:
         return {key: self._payload[key] for key in ("retained_backend_sections", "retained_backend_note")}
@@ -219,13 +222,8 @@ class PropertyViewIndex:
 
         if offset < 0 or not 1 <= limit <= 10000:
             raise ValueError("Table offset must be nonnegative and limit must be 1..10000.")
-        location = self._tables[table_id]
+        location, value = self._resolve_table(table_id)
         descriptor = location.descriptor
-        value = self._payload["properties"][descriptor["propertyKey"]]
-        for name in descriptor["segments"]:
-            # JSON key normalization also handles raw integer keys before a
-            # future cache rehydrates them as strings, and duplicate spellings.
-            value = value[int(name)] if isinstance(value, (list, tuple)) else dict(_json_members(value))[name]
         end = min(offset + limit, descriptor["row_count"])
         positions = (list(range(offset, end)) if location.record_positions is None
                      else list(location.record_positions[offset:end]))
@@ -239,3 +237,16 @@ class PropertyViewIndex:
             "source_rows": positions,
             "rows": [value[position] for position in positions],
         }
+
+    def _resolve_table(self, table_id):
+        location = self._tables[table_id]
+        descriptor = location.descriptor
+        value = self._payload["properties"][descriptor["propertyKey"]]
+        for name in descriptor["segments"]:
+            value = value[int(name)] if isinstance(value, (list, tuple)) else dict(_json_members(value))[name]
+        return location, value
+
+    def query_table(self, table_id, offset=0, limit=200, query="", sort=None, descending=False):
+        page = self._queries.page(table_id, offset, limit, query, sort, descending)
+        page["revision"] = self.revision
+        return page

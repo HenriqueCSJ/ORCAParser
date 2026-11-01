@@ -31,8 +31,11 @@ export function builtinDataScope(id: BuiltinWorkbenchModuleId): NonNullable<Work
     };
     switch (id) {
       case "overview": return {keys: [], available: Boolean(job)};
-      case "raw": case "tables": case "provenance": case "exports":
-        return {keys: catalog.property_keys, available: id === "tables" ? tables.length > 0 : Boolean(job)};
+      case "tables":
+        return {keys: catalog.table_queries?.schema === "orca-workbench/table-query.v1" ? [] : catalog.property_keys,
+          available: tables.length > 0};
+      case "raw": case "provenance": case "exports":
+        return {keys: catalog.property_keys, available: Boolean(job)};
       case "setup":
         add("metadata", "job_snapshot", "basis_set"); addTables(isGeometryTable); available = Boolean(job); break;
       case "scf": add("scf"); break;
