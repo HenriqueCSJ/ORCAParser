@@ -82,6 +82,18 @@ function fixture(name, directory, casscfSpectra = false) {
   const catalogBody = JSON.stringify(data.catalog);
   const catalog = { body: catalogBody, bytes: Buffer.byteLength(catalogBody) };
   const scopes = {};
+  const fieldResponses = {};
+  const prepareScope = keys => {
+    if (!keys.length) return;
+    const canonical = data.catalog.property_keys.filter(key => keys.includes(key));
+    assert.equal(canonical.length, keys.length, `${file}: unavailable/duplicate section requirement`);
+    const signature = JSON.stringify([...canonical].sort());
+    if (scopes[signature]) return;
+    const properties = Object.fromEntries(canonical.map(key => [key, data.properties.properties[key]]));
+    const body = JSON.stringify({ ...data.properties, schema: "orca-workbench/property-scope.v1",
+      revision: data.catalog.revision, property_keys: canonical, properties });
+    scopes[signature] = { body, bytes: Buffer.byteLength(body), keys: canonical };
+  };
   const loaded = new Set();
   // Prepare only the missing-key combinations encountered in the fixed sequence.
   // Never serialize a scientific section inside a measured request handler.
@@ -91,19 +103,59 @@ function fixture(name, directory, casscfSpectra = false) {
     const missing = required.filter(key => !loaded.has(key));
     missing.forEach(key => assert.ok(data.catalog.property_keys.includes(key), `${file}: unavailable scoped key ${key}`));
     if (missing.length) {
-      const keys = data.catalog.property_keys.filter(key => missing.includes(key));
-      const properties = Object.fromEntries(keys.map(key => [key, data.properties.properties[key]]));
-      const body = JSON.stringify({ ...data.properties, schema: "orca-workbench/property-scope.v1",
-        revision: data.catalog.revision, property_keys: keys, properties });
-      scopes[JSON.stringify([...keys].sort())] = { body, bytes: Buffer.byteLength(body), keys };
-      keys.forEach(key => loaded.add(key));
+      prepareScope(missing);
+      missing.forEach(key => loaded.add(key));
+    }
+  }
+  // Model the projected client separately. Legacy scope_keys above are retained
+  // unchanged, so a detached historical client and the current client receive
+  // identical canonical values from the same fixture without timed encoding.
+  if (data.catalog.property_fields?.schema === "orca-workbench/property-fields.v1") {
+    assert.ok(data.field_scope_keys && data.scope_fields, `${file}: field-capable fixtures need both new requirement maps`);
+    const wholeLoaded = new Set(), resident = new Map();
+    const prepareFields = (key, requested) => {
+      if (wholeLoaded.has(key)) return;
+      const section = data.catalog.sections.find(section => section.key === key && section.kind === "object");
+      assert.ok(section, `${file}: projected property is not an object: ${key}`);
+      assert.ok(requested.every(name => section.fields.includes(name)), `${file}: unknown literal field in ${key}`);
+      if (!resident.has(key)) resident.set(key, new Set());
+      const present = resident.get(key);
+      const missing = section.fields.filter(name => requested.includes(name) && !present.has(name));
+      if (missing.length) {
+        const fields = Object.fromEntries(missing.map(name => {
+          assert.ok(Object.prototype.hasOwnProperty.call(data.properties.properties[key], name), `${file}: missing original field ${key}/${name}`);
+          return [name, data.properties.properties[key][name]];
+        }));
+        const body = JSON.stringify({ schema: "orca-workbench/property-fields.v1", revision: data.catalog.revision,
+          property_key: key, field_names: missing, fields });
+        fieldResponses[JSON.stringify([key, missing])] = { body, bytes: Buffer.byteLength(body), property_key: key, fields: missing };
+        missing.forEach(name => present.add(name));
+      }
+      if (section.fields.every(name => present.has(name))) wholeLoaded.add(key);
+    };
+    for (const moduleId of ["overview", ...instruments]) {
+      const complete = data.field_scope_keys[moduleId];
+      assert.ok(Array.isArray(complete), `${file}: missing new complete-section requirements for ${moduleId}`);
+      const whole = [];
+      for (const key of complete) {
+        assert.ok(data.catalog.property_keys.includes(key), `${file}: unknown complete property ${key}`);
+        if (wholeLoaded.has(key)) continue;
+        if (resident.has(key)) prepareFields(key, data.catalog.sections.find(section => section.key === key).fields);
+        else { whole.push(key); wholeLoaded.add(key); }
+      }
+      prepareScope(whole);
+      for (const [key, fields] of Object.entries(data.scope_fields[moduleId] || {})) {
+        assert.ok(Array.isArray(fields), `${file}: field declaration must be an array`);
+        if (!complete.includes(key)) prepareFields(key, fields);
+      }
     }
   }
   return { name: casscfSpectra ? `${name}-spectra` : name, fixtureName: name,
     scenarioVariant: casscfSpectra ? "casscf-spectra-after-multireference" : "historical",
     hasCasscf: Boolean(data.properties.properties.casscf),
     file, job, sectionCount: data.properties.property_keys.length, responses, instruments,
-    catalog, scopes, revision: data.catalog.revision, scopeKeys: data.scope_keys };
+    catalog, scopes, fieldResponses, revision: data.catalog.revision, scopeKeys: data.scope_keys,
+    fieldScopeKeys: data.field_scope_keys || null, scopeFields: data.scope_fields || null };
 }
 
 function chooseResponse(selected, request) {
@@ -114,6 +166,18 @@ function chooseResponse(selected, request) {
   const keys = url.searchParams.getAll("keys");
   const revision = url.searchParams.get("revision");
   const view = queryView || header || (keys.length ? "scope" : "full");
+  if (pathname.endsWith("/property-fields")) {
+    assert.equal(pathname, `/api/jobs/${selected.job.id}/property-fields`, "Unexpected field job identity");
+    assert.equal(request.method(), "POST", "Property fields require POST");
+    assert.equal(url.search, "", "Unexpected field endpoint query");
+    const payload = request.postDataJSON();
+    assert.deepEqual(Object.keys(payload).sort(), ["fields", "property_key", "revision"], "Unexpected field body shape");
+    assert.equal(payload.revision, selected.revision, "Field request needs exact catalog revision");
+    assert.ok(Array.isArray(payload.fields) && payload.fields.length && new Set(payload.fields).size === payload.fields.length, "Invalid field names");
+    const response = selected.fieldResponses[JSON.stringify([payload.property_key, payload.fields])];
+    assert.ok(response, `Unprepared property fields: ${payload.property_key}/${payload.fields.join(",")}`);
+    return { response, view: "fields", keys: [], revision: payload.revision, property_key: payload.property_key, fields: payload.fields };
+  }
   if (header && queryView && header !== queryView) throw new Error("Conflicting header/query views");
   if (pathname.endsWith("/properties")) {
     assert.equal(pathname, `/api/jobs/${selected.job.id}/properties`, "Unexpected property job identity");
@@ -259,11 +323,13 @@ async function runTrial(browser, url, selected, trial, profileDir) {
       const url = new URL(request.url());
       const entry = { path: url.pathname, query: url.search, method: request.method(),
         header_view: request.headers()["x-workbench-view"] || null, query_view: url.searchParams.get("view"),
-        keys: url.searchParams.getAll("keys"), revision: url.searchParams.get("revision"), phase: transport.phase };
+        keys: url.searchParams.getAll("keys"), revision: url.searchParams.get("revision"), phase: transport.phase,
+        property_key: null, requested_fields: [], request_body_bytes: Buffer.byteLength(request.postData() || "") };
       result.api_responses.push(entry);
       try {
-        const { response, view } = chooseResponse(selected, request);
-        Object.assign(entry, { status: 200, view, uncompressed_body_bytes: response.bytes });
+        const { response, view, revision, property_key, fields } = chooseResponse(selected, request);
+        Object.assign(entry, { status: 200, view, revision: revision ?? entry.revision,
+          property_key: property_key || null, requested_fields: fields || [], uncompressed_body_bytes: response.bytes });
         await route.fulfill({ status: 200, contentType: "application/json", body: response.body });
       } catch (error) {
         result.unexpected_api_requests.push({ ...entry, error: String(error) });
@@ -312,6 +378,8 @@ async function runTrial(browser, url, selected, trial, profileDir) {
     for (const phase of result.phases) {
       phase.api_request_count = result.api_responses.filter(request => request.phase === phase.name).length;
       phase.api_response_bytes = result.api_responses.filter(request => request.phase === phase.name)
+        .reduce((sum, request) => sum + (request.uncompressed_body_bytes || 0), 0);
+      phase.field_response_bytes = result.api_responses.filter(request => request.phase === phase.name && request.view === "fields")
         .reduce((sum, request) => sum + (request.uncompressed_body_bytes || 0), 0);
     }
     result.total_api_response_bytes = result.api_responses.reduce((sum, request) => sum + (request.uncompressed_body_bytes || 0), 0);
@@ -372,7 +440,7 @@ async function main() {
     harness: __filename, browser_channel: process.env.WORKBENCH_BROWSER_CHANNEL || "msedge",
     viewport: { width: 1280, height: 900 }, cpu_profiling: Boolean(args["profile-dir"]), cpu_sampling_interval_us: 1000,
     host: { platform: process.platform, arch: process.arch, logical_cpus: os.cpus().length, node: process.version },
-    scenario: "Real complete legacy payload or negotiated catalog plus exact scoped payloads, pre-stringified; local route fulfillment, one parsed job per isolated context",
+    scenario: "Real legacy complete payload or negotiated catalog/complete-section/object-field payloads, all pre-stringified; one parsed job per isolated context",
     timing: "Browser capture-phase click to source-derived ready DOM plus two animation frames; bootstrap/navigation excluded",
     limits: ["Vite development build; shared Vite server/process and browser, fresh browser context per trial",
       "First trial can include Vite transforms; no warmup or sample exclusion is performed",
@@ -389,6 +457,8 @@ async function main() {
       file: item.file, job_name: item.job.name,
       parsed_sections: item.sectionCount, instruments: item.instruments,
       revision: item.revision, scope_keys: item.scopeKeys, catalog_body_bytes: item.catalog.bytes,
+      field_scope_keys: item.fieldScopeKeys, scope_fields: item.scopeFields,
+      prepared_field_body_bytes: Object.fromEntries(Object.entries(item.fieldResponses).map(([key, value]) => [key, value.bytes])),
       prepared_scope_body_bytes: Object.fromEntries(Object.entries(item.scopes).map(([keys, value]) => [keys, value.bytes])),
       response_body_bytes: Object.fromEntries(Object.entries(item.responses).map(([url, value]) => [url, value.bytes])) })),
     trials: [], summaries: []

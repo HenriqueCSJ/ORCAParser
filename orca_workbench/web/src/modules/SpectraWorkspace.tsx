@@ -759,8 +759,10 @@ export function SpectraWorkspace({
   const [legacyAuditOpen, setLegacyAuditOpen] = useState(false);
   const [legacyAuditError, setLegacyAuditError] = useState("");
   const [legacyAuditRetry, setLegacyAuditRetry] = useState(0);
-  const legacyAuditReady = !properties?.catalog?.property_keys.includes("nbo")
-    || Object.prototype.hasOwnProperty.call(properties.properties, "nbo");
+  const legacyAuditKeys = [...new Set([...spectraTables.map(table => table.propertyKey), "nbo"])]
+    .filter(key => properties?.catalog?.property_keys.includes(key));
+  const legacyAuditRequest = JSON.stringify(legacyAuditKeys);
+  const legacyAuditReady = legacyAuditKeys.every(key => Object.prototype.hasOwnProperty.call(properties!.properties, key));
   const activeTable = spectraTables.find((table) => table.id === activeId) ?? spectraTables[0] ?? null;
 
   useEffect(() => {
@@ -772,10 +774,10 @@ export function SpectraWorkspace({
     let cancelled = false;
     setLegacyAuditError("");
     if (legacyAuditOpen && !legacyAuditReady && ensureProperties) {
-      void ensureProperties(["nbo"]).catch(error => { if (!cancelled) setLegacyAuditError(error instanceof Error ? error.message : String(error)); });
+      void ensureProperties(legacyAuditKeys).catch(error => { if (!cancelled) setLegacyAuditError(error instanceof Error ? error.message : String(error)); });
     }
     return () => { cancelled = true; };
-  }, [legacyAuditOpen, legacyAuditReady, ensureProperties, legacyAuditRetry]);
+  }, [legacyAuditOpen, legacyAuditReady, legacyAuditRequest, ensureProperties, legacyAuditRetry]);
 
   if (!activeTable) {
     if (spectralDatasets.length) {

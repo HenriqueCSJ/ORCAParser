@@ -92,6 +92,63 @@ def test_catalog_is_compact_anchored_and_scopes_preserve_complete_values(api):
     assert job.property_index().scope([])["properties"] == {}
 
 
+def test_complete_field_projection_retains_native_order_references_and_precision(api):
+    client, job = api
+    index = job.property_index()
+    assert index.catalog["property_fields"] == {"schema": "orca-workbench/property-fields.v1"}
+    projected = index.fields("scf", ["iterations", "energy", "energy"])
+    assert projected["field_names"] == ["energy", "iterations"]
+    assert projected["fields"]["iterations"] is job.result.data["scf"]["iterations"]
+    assert math.copysign(1, projected["fields"]["iterations"][0]["energy"]) == -1
+    response = client.post("/api/jobs/a/property-fields", json={"revision": 1, "property_key": "scf", "fields": ["iterations"]})
+    assert response.status_code == 200
+    assert response.json() == {"schema": "orca-workbench/property-fields.v1", "revision": 1,
+                               "property_key": "scf", "field_names": ["iterations"],
+                               "fields": {"iterations": job.result.data["scf"]["iterations"]}}
+    assert math.copysign(1, response.json()["fields"]["iterations"][0]["energy"]) == -1
+    dotted = client.post("/api/jobs/a/property-fields", json={"revision": 1, "property_key": "extension", "fields": ["a.b"]})
+    assert dotted.json()["fields"]["a.b"] == job.result.data["extension"]["a.b"]
+    assert index.fields("scf", [])["fields"] == {}
+
+
+@pytest.mark.parametrize("key,fields,status", [
+    ("molecular_orbitals", ["coefficients"], 400), ("absent", [], 400),
+    ("scf", ["missing"], 400), ("scf", ["iterations", "missing"], 400),
+])
+def test_field_projection_rejects_hidden_or_unavailable_members(api, key, fields, status):
+    client, _ = api
+    assert client.post("/api/jobs/a/property-fields", json={"revision": 1, "property_key": key, "fields": fields}).status_code == status
+
+
+def test_fields_validate_revision_before_and_after_projection(api, monkeypatch):
+    client, job = api
+    url, body = "/api/jobs/a/property-fields", {"revision": 1, "property_key": "scf", "fields": ["energy"]}
+    assert client.post(url, json={**body, "revision": 0}).status_code == 409
+    assert client.post(url, json={"property_key": "scf", "fields": []}).status_code == 422
+    index = job.property_index()
+    original = index.fields
+    def replace_during_read(*args):
+        response = original(*args)
+        job.finish(result("replacement"))
+        return response
+    monkeypatch.setattr(index, "fields", replace_during_read)
+    assert client.post(url, json=body).status_code == 409
+    assert client.post(url, json={**body, "revision": 2}).status_code == 200
+    job.finish(WorkbenchResult(path=job.path, status="failed", error="failed revision"))
+    assert client.post(url, json={**body, "revision": 3}).status_code == 409
+
+
+def test_nonobject_fields_and_json_member_names():
+    values = {"plugin": {"z": -0.0, "2": [{"value": 1e-310}], "1": None, "__proto__": {"native": True}},
+              "array": [{"a": 1}], "scalar": 1}
+    index = PropertyViewIndex(parsed_property_payload(values), 7, {})
+    assert index.fields("plugin", ["__proto__", "1", "z", "2"])["field_names"] == ["1", "2", "z", "__proto__"]
+    assert index.fields("plugin", ["2"])["fields"]["2"] is values["plugin"]["2"]
+    for key in ["array", "scalar"]:
+        with pytest.raises(ValueError, match="object"):
+            index.fields(key, [])
+
+
 def test_pages_reconstruct_records_with_complete_columns_and_source_indices(api):
     client, _ = api
     url = "/api/jobs/a/properties"

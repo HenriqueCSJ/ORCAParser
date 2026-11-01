@@ -74,6 +74,14 @@ class ParseBatchRequest(BaseModel):
     export_options: ExportOptionsRequest = Field(default_factory=ExportOptionsRequest)
 
 
+class PropertyFieldsRequest(BaseModel):
+    """Complete object members from one immutable result revision."""
+
+    revision: int = Field(ge=0)
+    property_key: str
+    fields: list[str]
+
+
 class GeometryRenderRequest(BaseModel):
     """Request model for optional publication geometry rendering."""
 
@@ -565,6 +573,24 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400 if mode == "scope" else 404, detail=str(exc.args[0])) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/jobs/{job_id}/property-fields")
+    def get_job_property_fields(job_id: str, request: PropertyFieldsRequest) -> dict[str, Any]:
+        job = _get_existing_job(app, job_id)
+        with job._lock:
+            if request.revision != job._result_revision:
+                raise HTTPException(status_code=409, detail="The result changed. Reload the property catalog.")
+        index = job.property_index()
+        if request.revision != index.revision or index.catalog["job"]["status"] != "parsed":
+            raise HTTPException(status_code=409, detail="The result changed. Reload the property catalog.")
+        try:
+            response = index.fields(request.property_key, request.fields)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc.args[0])) from exc
+        with job._lock:
+            if request.revision != job._result_revision:
+                raise HTTPException(status_code=409, detail="The result changed. Reload the property catalog.")
+        return response
 
     @app.post("/api/jobs/{job_id}/render/geometry")
     def render_job_geometry(job_id: str, request: GeometryRenderRequest) -> dict[str, Any]:

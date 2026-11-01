@@ -26,18 +26,22 @@ export class TableQuerySource {
   private localQueries = new Map<string, {array: unknown[]; entries: Array<{row: Record<string, unknown>; position: number}>}>();
   private localPositions = 0;
   constructor(readonly catalog: PropertyCatalog, readonly signal: AbortSignal, private load = getPropertyTableQuery,
-    private loadedProperties?: () => Record<string, unknown>) {
+    private loadedProperties?: () => Record<string, unknown>, private loadedTable?: (table: PropertyTableDescriptor) => unknown[] | undefined) {
     signal.addEventListener("abort", () => {
       this.cache.clear(); this.localQueries.clear(); this.records = 0; this.localPositions = 0;
       this.loadedProperties = undefined;
+      this.loadedTable = undefined;
     }, {once: true});
   }
 
   private localPage(descriptor: PropertyTableDescriptor, spec: TableQuery, offset: number, limit: number) {
     const properties = this.loadedProperties?.();
-    if (!properties || !Object.prototype.hasOwnProperty.call(properties, descriptor.propertyKey)) return undefined;
-    let array: unknown = properties[descriptor.propertyKey];
-    for (const segment of descriptor.segments) array = (array as Record<string, unknown>)?.[segment];
+    let array: unknown = this.loadedTable?.(descriptor);
+    if (array === undefined) {
+      if (!properties || !Object.prototype.hasOwnProperty.call(properties, descriptor.propertyKey)) return undefined;
+      array = properties[descriptor.propertyKey];
+      for (const segment of descriptor.segments) array = (array as Record<string, unknown>)?.[segment];
+    }
     if (!Array.isArray(array)) throw new Error("The complete section does not match its table catalog.");
     const raw = array;
     const objectRow = (row: unknown): row is Record<string, unknown> => row !== null && typeof row === "object" && !Array.isArray(row);

@@ -53,8 +53,10 @@ async function main() {
       const dependencyChecks=[];
       if(args.scoped==='true') {
         const partialContext=id=>{
-          const plugin=plugins.find(plugin=>plugin.id===id), wanted=plugin.dataScope({catalog:fixture.catalog,job:fixture.job,visibleKeys:keys}).keys;
-          const partial=snapshots.adoptPropertySnapshot({...properties,properties:Object.fromEntries(wanted.map(key=>[key,properties.properties[key]]))});
+          const plugin=plugins.find(plugin=>plugin.id===id), declaration=plugin.dataScope({catalog:fixture.catalog,job:fixture.job,visibleKeys:keys});
+          const field_scopes=Object.fromEntries(Object.entries(declaration.fields??{}).map(([key,names])=>[key,
+            Object.fromEntries(names.map(name=>[name,snapshots.markWorkbenchSnapshot({value:properties.properties[key][name]})]))]));
+          const partial=snapshots.adoptPropertySnapshot({...properties,properties:Object.fromEntries(declaration.keys.map(key=>[key,properties.properties[key]])),field_scopes});
           return {job:fixture.job,properties:partial,visibleKeys:keys,tables:selectors.collectTableDatasets(partial,keys)};
         };
         for(const plugin of plugins) {
@@ -68,6 +70,11 @@ async function main() {
         assert.equal(digest(bonds.buildBondOrderSources(bondContext.properties,atoms)),fingerprints.bonds_with_coordinates,`${name}/scoped bonds`);
         assert.equal(digest(charge.buildChargeSpinSchemes(populationContext.properties,populationContext.tables,atoms)),fingerprints.population_schemes,`${name}/scoped populations`);
         assert.equal(digest(spectra.buildWorkbenchSpectralDatasets(spectralContext.properties,spectralContext.tables)),fingerprints.spectral_datasets,`${name}/scoped spectra`);
+        if(properties.properties.casscf) {
+          const {getCasscfAnalysisObject}=await load('workbenchModules/propertyFields.ts');
+          const mr=partialContext('multireference');
+          assert.equal(digest(cas.buildCasscfScientificStates(getCasscfAnalysisObject(mr.properties))),fingerprints.casscf_states,`${name}/scoped CASSCF states`);
+        }
       }
       const row={case:name,table_count:tables.length,atom_count:atoms.length,fingerprints,...(dependencyChecks.length?{dependency_checks:dependencyChecks}:{})};
       assert.ok(JSON.stringify(fixture.properties.properties)===originalData,`${name}: shared models mutated parser-owned data`);

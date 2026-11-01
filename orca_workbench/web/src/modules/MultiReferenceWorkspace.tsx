@@ -19,10 +19,10 @@ import {
   toNumber
 } from "./workbenchShared";
 import {
-  getCasscfObject,
   isExcitedStateTable,
   isMultiReferenceTable
 } from "../workbenchModules/moduleSelectors";
+import { getCasscfAnalysisObject } from "../workbenchModules/propertyFields";
 import type { TableDataset } from "../workbenchModules/types";
 import { HARTREE_TO_EV } from "../workbenchDomain";
 import type {
@@ -44,7 +44,7 @@ export function MultiReferenceWorkspace({
   visibleKeys: string[];
 }) {
   const stateTables = tables.filter((table) => isMultiReferenceTable(table) && isExcitedStateTable(table));
-  const casscf = getCasscfObject(properties);
+  const casscf = getCasscfAnalysisObject(properties);
   const activeOrbitals = useMemo(() => buildCasscfActiveOrbitals(casscf), [casscf]);
   const interpretationGate = casscf ? buildCasscfInterpretationGate(casscf, activeOrbitals, stateTables) : null;
   const claimRouteRows = useMemo(
@@ -2032,7 +2032,7 @@ function buildCasscfDominantConfigurations(casscf: Record<string, unknown>) {
 }
 
 export function countCasscfWorkbenchPanels(properties: PropertiesResponse | null) {
-  const casscf = getCasscfObject(properties);
+  const casscf = getCasscfAnalysisObject(properties);
   if (!casscf) {
     return 0;
   }

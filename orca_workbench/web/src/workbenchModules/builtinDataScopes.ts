@@ -1,27 +1,33 @@
-import type { PropertyCatalog } from "../api";
+import type { PropertyCatalog, PropertyTableDescriptor, WorkbenchJob } from "../api";
 import type { BuiltinWorkbenchModuleId, TableDataset, WorkbenchModulePlugin } from "./types";
 import { tableBlockTitle } from "./tableBlocks";
 import { isGeometryTable } from "../modules/geometryTables";
 import { isElectronicSpectraTable } from "./spectralDatasets";
 import { isExcitedStateTable, isMultiReferenceTable, isNboTable, isOptimizationTable,
   isOrbitalTable, isPopulationTable, keyMatchesView } from "./moduleSelectors";
-import { memoizeSnapshot } from "./snapshotMemo";
+import { isWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
+import { casscfAnalysisFields } from "./propertyFields";
 
 // Reuse the owners' column/path predicates on metadata; never build scientific
 // models merely to decide which sections to request. Every spectral method
 // follows the same shared electronic/vibrational dataset owners.
-const descriptorTables = memoizeSnapshot((catalog: PropertyCatalog) => catalog.tables.map(table => ({
+const buildDescriptorTables = (catalog: PropertyCatalog) => catalog.tables.map(table => ({
   ...table, title: tableBlockTitle(table.propertyKey, table.segments, table.block), rows: []
-} as TableDataset)));
+} as TableDataset & Pick<PropertyTableDescriptor, "segments">));
+const sharedDescriptorTables = memoizeSnapshot(buildDescriptorTables);
+const descriptorTables = (catalog: PropertyCatalog) => isWorkbenchSnapshot(catalog)
+  ? sharedDescriptorTables(catalog) : buildDescriptorTables(catalog);
 const population = ["final_snapshot", "mulliken", "loewdin", "hirshfeld", "mbis", "chelpg", "nbo"];
 const molecular = ["geometry", "final_snapshot", "mayer", "nbo", "dipole", "scf", "metadata", "job_snapshot", "density_analysis", ...population];
 
 export function builtinDataScope(id: BuiltinWorkbenchModuleId): NonNullable<WorkbenchModulePlugin["dataScope"]> {
-  return ({catalog, job, visibleKeys}) => {
+  const compute: NonNullable<WorkbenchModulePlugin["dataScope"]> = ({catalog, job, visibleKeys}) => {
     const tables = descriptorTables(catalog).filter(table => visibleKeys.includes(table.propertyKey));
     const matches = catalog.property_keys.filter(key => keyMatchesView(key, id));
     const visibleMatches = matches.filter(key => visibleKeys.includes(key));
     const wanted = new Set<string>(matches);
+    const fields: Record<string, string[]> = {};
+    const fieldCapability = catalog.property_fields?.schema === "orca-workbench/property-fields.v1";
     let available = Boolean(visibleMatches.length);
     const add = (...keys: string[]) => keys.forEach(key => wanted.add(key));
     const addTables = (predicate: (table: TableDataset) => boolean) => {
@@ -39,9 +45,24 @@ export function builtinDataScope(id: BuiltinWorkbenchModuleId): NonNullable<Work
       case "setup":
         add("metadata", "job_snapshot", "basis_set"); addTables(isGeometryTable); available = Boolean(job); break;
       case "scf": add("scf"); break;
-      case "spectra":
-        addTables(isElectronicSpectraTable); add("vibrations");
+      case "spectra": {
+        const contributors = tables.filter(isElectronicSpectraTable);
+        contributors.forEach(table => wanted.add(table.propertyKey));
+        available ||= contributors.length > 0;
+        add("vibrations");
+        if (fieldCapability) {
+          for (const key of new Set(contributors.map(table => table.propertyKey))) {
+            const descriptors = contributors.filter(table => table.propertyKey === key);
+            const section = catalog.sections.find(section => section.key === key && section.kind === "object");
+            if (section && descriptors.every(table => table.segments.length > 0)) {
+              const names = new Set(descriptors.map(table => table.segments[0]));
+              Object.defineProperty(fields, key, {value: section.fields.filter(name => names.has(name)), enumerable: true});
+              wanted.delete(key);
+            }
+          }
+        }
         available ||= catalog.property_keys.includes("vibrations"); break;
+      }
       case "orbitals":
         addTables(isOrbitalTable); add("orbital_energies", "metadata", "job_snapshot");
         available ||= Boolean(job?.summary?.homo_lumo_gap_eV); break;
@@ -64,10 +85,22 @@ export function builtinDataScope(id: BuiltinWorkbenchModuleId): NonNullable<Work
         add("vibrations", "metadata", "job_snapshot"); addTables(isGeometryTable); break;
       case "excited": case "transition_orbitals":
         add("tddft", "eom_steom", "nbo"); addTables(isExcitedStateTable); break;
-      case "multireference": add("casscf"); addTables(isMultiReferenceTable); available ||= catalog.property_keys.includes("casscf"); break;
+      case "multireference":
+        add("casscf"); addTables(isMultiReferenceTable); available ||= catalog.property_keys.includes("casscf");
+        if (fieldCapability) {
+          const names = casscfAnalysisFields({catalog});
+          if (names) {fields.casscf = names; wanted.delete("casscf");}
+        }
+        break;
       case "coupled": add("coupled_cluster", "eom_steom", "metadata", "job_snapshot", "basis_set"); break;
       case "epr": add("epr", "casscf", "metadata", "job_snapshot", "basis_set"); break;
     }
-    return {keys: catalog.property_keys.filter(key => wanted.has(key)), available};
+    return {keys: catalog.property_keys.filter(key => wanted.has(key)), available,
+      ...(Object.keys(fields).length ? {fields} : {})};
   };
+  const shared = memoizeSnapshot((catalog: PropertyCatalog, job: WorkbenchJob | null, visibleKeys: string[]) =>
+    compute({catalog, job, visibleKeys}));
+  return context => isWorkbenchSnapshot(context.catalog) && isWorkbenchSnapshot(context.visibleKeys)
+    && (context.job === null || isWorkbenchSnapshot(context.job))
+    ? shared(context.catalog, context.job, context.visibleKeys) : compute(context);
 }

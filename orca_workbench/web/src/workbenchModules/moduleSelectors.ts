@@ -14,6 +14,7 @@ import { evaluateWorkbenchModule } from "./moduleCapabilities";
 import { isWorkbenchSnapshot, markWorkbenchSnapshot, memoizeSnapshot } from "./snapshotMemo";
 import { appendNamedBlockTables, isNamedTableBlock, tableBlockTitle } from "./tableBlocks";
 import type { NamedBlockRoot } from "./tableBlocks";
+import { resolvePropertyTable } from "./propertyFields";
 
 // Shared selector helpers keep parser-shape knowledge out of the Workbench host
 // and out of individual plugin registration records.
@@ -219,9 +220,7 @@ function collectTableDatasetsUncached(properties: PropertiesResponse, visibleKey
   return tables;
 }
 
-function buildCatalogTable(descriptor: NonNullable<PropertiesResponse["catalog"]>["tables"][number], source: object) {
-  let value: unknown = source;
-  for (const key of descriptor.segments) value = (value as Record<string, unknown>)[key];
+function buildCatalogTable(descriptor: NonNullable<PropertiesResponse["catalog"]>["tables"][number], value: unknown[]) {
   const rows = markWorkbenchSnapshot((value as unknown[]).filter(isPlainObject));
   return markWorkbenchSnapshot({id: descriptor.id, propertyKey: descriptor.propertyKey, path: descriptor.path,
     title: tableBlockTitle(descriptor.propertyKey, descriptor.segments, descriptor.block),
@@ -234,9 +233,10 @@ const sharedTableSequence = memoizeSnapshot((...tables: TableDataset[]) => markW
 
 function catalogTables(properties: PropertiesResponse, visibleKeys: string[]) {
   const shared = isWorkbenchSnapshot(properties);
-  const tables = properties.catalog!.tables.filter(table => visibleKeys.includes(table.propertyKey)
-    && Object.prototype.hasOwnProperty.call(properties.properties, table.propertyKey)).map(descriptor =>
-      (shared ? materializeCatalogTable : buildCatalogTable)(descriptor, properties.properties[descriptor.propertyKey] as object));
+  const tables = properties.catalog!.tables.filter(table => visibleKeys.includes(table.propertyKey)).flatMap(descriptor => {
+    const value = resolvePropertyTable(properties, descriptor);
+    return value ? [(shared ? materializeCatalogTable : buildCatalogTable)(descriptor, value)] : [];
+  });
   return shared ? sharedTableSequence(...tables) : tables;
 }
 

@@ -173,7 +173,7 @@ when opened and still exports its complete source-scoped manifest.
 ## Verification and remaining migration
 
 For scoped loading, optionally declare `dataScope({catalog, job, visibleKeys})`
-returning `{keys, available}`. Declare every section used by count, availability,
+returning `{keys, fields?, available}`. Declare every section used by count, availability,
 rendering and module exports, including indirect shared-model dependencies.
 Use catalog field/column metadata and existing owner predicates for inexpensive
 availability; do not build scientific models just for navigation. A module
@@ -195,6 +195,19 @@ otherwise-unloaded data. Do not fill a published map in place. Replace the wrapp
 and retain unchanged section references. Derived owners should key actual source
 sections/tables, rather than the changing aggregate wrapper. See
 `WORKBENCH_PROPERTY_VIEWS.md` for revisions, cancellation and compatibility.
+
+When the catalog advertises `property_fields`, `fields` maps an object section
+to complete direct members, for example `{new_method: ["spectra"]}`. Declare
+every field consumed by the module and its shared models. The host waits for
+all of them. These members live in `properties.field_scopes` as immutable
+`{value}` slots; a partial object never enters `properties.properties`.
+Use SDK `objectFieldView` for a declared object input or `resolvePropertyTable`
+for the original complete table array. The shared table collector already
+supports both complete sections and field slots. Literal field names can
+contain dots. Keep declared field arrays stable to share input-view identity.
+Old servers/undeclared extensions retain complete-section behavior. A complete
+audit/export requests `ensureProperties`; it assembles missing members without
+transferring or recalculating fields already owned by the activation.
 
 Run `npm run test:plugin-interface`, `npm run test:instrument-models`,
 `npm run test:instrument-ui` and `npm run build` from `orca_workbench/web`.

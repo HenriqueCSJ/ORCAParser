@@ -93,6 +93,16 @@ def main() -> None:
                         "section": {"params": {"keys": section, "revision": revision}},
                         "table_page_200": {"params": {"table": largest["id"], "revision": revision, "limit": 200}},
                     })
+                    if catalog.get("property_fields", {}).get("schema") == "orca-workbench/property-fields.v1":
+                        description = next(item for item in catalog["sections"] if item["key"] == section)
+                        if description["kind"] == "object":
+                            field_groups = {"fields_all": description["fields"]}
+                            if "spectra" in description["fields"]:
+                                field_groups["fields_spectra"] = ["spectra"]
+                                field_groups["fields_analysis"] = [field for field in description["fields"] if field != "spectra"]
+                            for label, fields in field_groups.items():
+                                specs[label] = {"method": "POST", "url": f"/api/jobs/{job.id}/property-fields",
+                                                "json": {"revision": revision, "property_key": section, "fields": fields}}
                     if catalog.get("table_queries", {}).get("schema") == "orca-workbench/table-query.v1":
                         query = {"view": "table-query", "table": largest["id"], "revision": revision, "limit": 50}
                         specs.update({
@@ -113,7 +123,9 @@ def main() -> None:
                     order = names[trial % len(names):] + names[:trial % len(names)]
                     for key in order:
                         started = perf_counter()
-                        response = client.get(url, **specs[key])
+                        spec = specs[key]
+                        response = client.request(spec.get("method", "GET"), spec.get("url", url),
+                                                  **{key: value for key, value in spec.items() if key not in {"method", "url"}})
                         elapsed = perf_counter() - started
                         response.raise_for_status()
                         if key in bodies:
@@ -137,6 +149,20 @@ def main() -> None:
                         assert payload["revision"] == revision and payload["property_keys"] == [key]
                         assembled.update(payload["properties"])
                     assert assembled == fixture["properties"]["properties"], f"Section reconstruction changed: {name}"
+                    if catalog.get("property_fields"):
+                        for description in catalog["sections"]:
+                            if description["kind"] != "object":
+                                continue
+                            projected = {}
+                            for fields in [description["fields"][::2], description["fields"][1::2]]:
+                                response = client.post(f"/api/jobs/{job.id}/property-fields", json={
+                                    "revision": revision, "property_key": description["key"], "fields": fields})
+                                response.raise_for_status()
+                                payload = response.json()
+                                assert payload["field_names"] == fields
+                                projected.update(payload["fields"])
+                            assert projected == assembled[description["key"]], f"Field reconstruction changed: {name}/{description['key']}"
+                        row["full_and_field_reconstruction_equal"] = True
                     tables = []
                     for descriptor in catalog["tables"]:
                         records, source_rows = [], []

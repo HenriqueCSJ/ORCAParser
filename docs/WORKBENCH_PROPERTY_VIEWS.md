@@ -4,7 +4,7 @@ Milestone 4B1 supplies the server protocol; 4B2 adopts catalog-first loading and
 complete section scopes in scientific views. Parser plugins remain the owners
 of scientific values; these projections never calculate quantities. Milestone
 4B3B connects the general explorer to versioned global table queries and pages.
-Large first-activation scientific section payloads remain separate work.
+Milestone 4B3C adds generic complete object members for large scientific scopes.
 
 ## Negotiation and compatibility
 
@@ -56,6 +56,42 @@ Each descriptor contains `id`, `propertyKey`, `path`, `segments`, `columns`,
 `row_count`, and `all_rows_are_objects`. Resolve `segments` from the property
 root; do not split `path` on dots, since plugin keys can contain dots. Titles
 remain a client formatting concern using the shared title formatter.
+
+## Complete object members
+
+Catalog capability `property_fields: {schema: "orca-workbench/property-fields.v1"}`
+enables `POST /api/jobs/{job_id}/property-fields` with JSON
+`{revision, property_key, fields: ["literal.member", "spectra"]}`. The response
+has that schema, revision, property_key, field_names and fields (the complete
+original values keyed by their literal names). Names are deduplicated and
+ordered by the catalog's object-member inventory. Empty selections are valid;
+hidden/missing properties, nonobjects and unknown members return 400. Missing
+or invalid request fields return 422; stale/unparsed revisions return 409.
+Revision checks bracket projection. Source arrays, nested matrices, record
+indices, nulls, text, units and precision are untouched. Full/scoped/table
+response shapes are unchanged. The request body avoids large query URLs for
+extensible field inventories.
+
+The client stores complete members separately in `field_scopes[key][name]` as
+immutable `{value}` slots. `properties` continues to contain complete sections
+only. Readiness covers every declared field before a module count/renderer
+runs. Concurrent missing members share in-flight reads; a pending whole-section
+read takes precedence. Once field loading has started, complete audits/exports
+request only missing members and assemble the section in native member order.
+They retain existing value references. Failed requests retry, aborted/late
+activations cannot publish, and a 409 follows the same bounded refresh flow as
+section requests. Query pages reuse field-owned arrays without downloading
+them again. There is no scientific derivation or plugin-parsing parallelism in
+this projection.
+
+Built-in CASSCF analysis requires all reported fields except its independent
+spectra member. Every electronic spectral method uses the same table/dataset
+owners; the spectral scope selects complete first-member contributors using
+existing descriptor predicates. Vibrational mode diagnostics still use the
+complete vibrations section. The explicit legacy electronic audit first loads
+complete contributing sections plus NBO when present. Other modules and legacy
+plugins keep complete-section declarations. Future field pruning must be
+validated against full shared-model results and complete exports.
 
 ## Identity, ownership and races
 

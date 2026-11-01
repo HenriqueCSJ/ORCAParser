@@ -98,7 +98,9 @@ export type WorkbenchModuleRenderProps = WorkbenchModuleContext & {
 // count, and the renderer that turns parser-normalized data into a useful tool.
 export type WorkbenchModulePlugin = WorkbenchModuleManifestEntry & {
   // Missing declarations keep legacy extensions on complete-data behavior.
-  dataScope?: (context: {catalog: PropertyCatalog; job: WorkbenchJob | null; visibleKeys: string[]}) => {keys: string[]; available: boolean};
+  dataScope?: (context: {catalog: PropertyCatalog; job: WorkbenchJob | null; visibleKeys: string[]}) => {
+    keys: string[]; fields?: Record<string, string[]>; available: boolean
+  };
   // Opt in only when count/availability depend solely on the immutable context.
   cacheCapabilities?: boolean;
   count: (context: WorkbenchModuleContext) => number;

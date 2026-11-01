@@ -649,13 +649,121 @@ explicit completeness/ownership before progressing to canonical caching,
 isolated files, browser workers/rendering and lazy code. File parsing still has
 one worker; no unsafe parallel plugin execution was introduced.
 
+## Milestone 4B3C — complete object fields
+
+Generic field projection now lets a scientific view request complete direct
+members of a parser-owned object. The optional catalog capability enables a
+versioned POST request; source values are referenced without parsing, numerical
+derivation, rescaling or record truncation. The original full/section/table
+responses retain their shapes. Plugins can declare `dataScope.fields` alongside
+complete section keys; legacy modules/servers retain full-section behavior.
+
+The activation keeps complete fields in separate immutable slots. A partial
+object never enters the complete-properties map. Overlapping requests share
+pending fields, a pending complete section takes precedence, and complete
+audits/exports fetch only missing fields before assembling native member order.
+Unchanged arrays/boxes retain their identity. General table pages use those
+canonical arrays without refetch; CASSCF state and shared spectral model
+identities survive unrelated member publication. Cancellation, revision
+validation, bounded automatic refresh and explicit retries retain their existing
+owners. Literal dotted/prototype field names, nulls and native row gaps stay data.
+
+CASSCF analysis declares all reported members except the independent `spectra`
+bundle. Spectra selects complete first-member contributors through the same
+electronic-table predicates for every method. Vibrations retains its complete
+section for mode diagnostics. Opening the explicit legacy electronic audit first
+loads complete producer sections plus NBO when present. No method-specific
+spectrum engine was added. Built-in metadata scopes now reuse immutable
+catalog/job/selection inputs; mutable standalone callers recompute. The
+electronic contributor predicate runs once per scope build.
+
+Exact first-instrument JSON bodies in saved-data browser replays:
+CASSCF analysis 3,843,507 -> 2,321,950 bytes (39.6% lower); TDDFT Spectra
+3,612,127 -> 665,359 (81.6% lower). Frequencies retains its 29,024-byte
+complete vibration response. CASSCF Spectra after analysis needs a deferred
+1,521,771-byte response, versus zero after the old eager complete section;
+opening both transfers 214 more bytes of response wrappers. This explicitly
+trades later fetch latency for reduced state-only loading.
+
+Seven-response TestClient medians include backend encoding: the former complete
+CASSCF section 45.12 ms / 3,846,267 bytes versus analysis members
+32.52 ms / 2,318,983 bytes; TDDFT complete section 32.04 ms / 3,613,831 bytes
+versus spectral member 9.24 ms / 665,439 bytes. Complete fields reconstruct
+every visible object; complete sections and all 392 table views / 28,211 records
+retain the previous data. Full/section/page/query bodies are unchanged; catalog
+capability metadata adds 65 bytes. These HTTP timings exclude browser, network
+and parsing; unchanged-path timing variation is not an attributed speedup.
+
+The first browser control and reversed-order repeat preceded the final metadata
+scope optimization. TDDFT opening medians improved 591.1 -> 495.1 ms and
+529.1 -> 505.2 ms. CASSCF state-only medians varied in opposite directions
+(647.3 -> 724.5 ms; 734.5 -> 577.5 ms). Opening CASSCF Spectra after states
+was 53–59% slower; combined instrument-opening medians increased
+872.8 -> 1004.4 ms and 899.5 -> 1034.5 ms. Frequency instrument paths also
+varied despite identical response bytes. All 48 contexts passed; every sample,
+including slower results, is retained. Separate profiles are diagnostic, not
+latency controls: React development rendering is substantial and field-loading
+helpers were not principal self-time entries. No universal CASSCF/browser
+speedup is claimed from these measurements.
+
+After the final metadata-scope optimization, a separate quiet three-trial
+control passed all 12 contexts. First CASSCF analysis median was 696.4 ms;
+TDDFT Spectra 510.6 ms; frequency Spectra/Vibrations 344.5/332.3 ms. In the
+CASSCF state-to-Spectra scenario, instrument medians were 649.6/355.0 ms,
+with a 1004.6 ms median per-trial sum. Thus TDDFT is 3.5–13.6% lower than
+the two baseline medians, while CASSCF state-only remains mixed and the
+combined CASSCF sequence is still 11.7–15.1% slower. Frequency controls do
+not establish a gain. The smaller payloads and faster backend encoding are
+verified; CASSCF browser speed is unresolved. Do not select only the favorable
+timing set. The metadata change removes a repeated predicate pass and shares
+declarations, but these controls do not establish its isolated latency effect.
+
+Final verification: 97 backend checks; 27 model suites including eight field
+contracts; 20 browser suites including seven field scenarios and 20 paged-table
+checks; TypeScript/production build; 27 unchanged real-data model fingerprints;
+78 scoped module count/availability comparisons; all 392 full-versus-field
+table owners / 28,211 record references unchanged. A new mutable-metadata test
+first exposed an overbroad cache and passed after caching was restricted to
+published inputs. The repository whitespace check passes.
+
+Private evidence is in the existing external performance directory:
+`m4b3c-browser-{before,after}-quiet.json`,
+`m4b3c-browser-{before,after}-reversed-quiet.json`,
+`m4b3c-browser-after-final-quiet.json`, `m4b3c-http-{before,after}-quiet.json`,
+`m4b3c-profile-{before,after}.json` plus their separate profiles,
+`m4b3c-shared-scoped-final.json`, final model/UI logs and the field-UI receipt.
+Run the field-fixture utility with `--validate-only true` to check all original
+table references without rewriting private fixtures. All source captures and
+earlier slower controls remain intact. No parser run or ORCA calculation was
+needed. Local checkpoint: `checkpoint/performance-m4b3c-20261031`.
+
+The production build retains the existing large-chunk warning. The compiled
+HTML/main/CSS/volume chunk match the bytes served by the preserved 8788 process
+(all 200); the verified archive is `m4b3c-frontend-dist-verified.zip`. That Python
+process still exposes only the legacy `job_id` property parameter and no field
+route. New backend behavior was verified in fresh apps and takes effect on a
+fresh backend launch; its existing jobs were not restarted or erased. No push.
+
+Current execution model, checked in source for the user's parallelization
+question: both web and desktop parsing use a background executor with
+`max_workers=1`, and their batch loops process files sequentially. The core
+parser invokes plugins sequentially against their shared context/index. Some
+independent browser HTTP reads overlap; these are concurrent loading, not
+multicore file parsing. There are no browser compute workers yet. Internal
+field generation has its own separately bounded single-worker queue. Independent
+file processes belong to milestone 6 and require memory limits, deterministic
+output reservations, failure/cancellation handling and result-equality/race
+benchmarks before enabling them. Development used one bounded browser-test
+helper; accepted timing runs were sequential without competing project checks.
+
 ## Next milestones
 
-4. Finish 4B3: named spectra (4B3A) and general table paging/global operations
-   (4B3B) are verified. Reduce large first-
-   activation transfers without dropping scientific detail. Verified 4B1/4B2
-   supply the server protocol, catalog-first views and client ownership; 4A
-   handles shared derived models and deferred audit work.
+4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
+   are verified for correctness and transfer behavior. CASSCF interaction speed
+   remains unresolved, including a slower state-to-Spectra sequence. Preserve
+   all controls and profile production rendering before further UI speed claims.
+   4B1/4B2 supply the server protocol/catalog activation ownership; 4A shares
+   derived models and defers audit work. This is not completion of the speed goal.
 5. Bounded, versioned canonical result cache, source-change validation,
    deduplicated in-flight requests, explicit ownership and session recovery.
 6. Isolated, memory-budgeted workers across independent files. Keep plugins

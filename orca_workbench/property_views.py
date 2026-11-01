@@ -142,6 +142,7 @@ class PropertyViewIndex:
             } for key, value in payload["properties"].items()],
             "tables": [location.descriptor for location in self._tables.values()],
             "table_queries": {"schema": QUERY_SCHEMA, "max_page_size": 10000},
+            "property_fields": {"schema": "orca-workbench/property-fields.v1"},
             **self._retained(),
         }
         self._queries = TableQueryIndex(self._resolve_table)
@@ -216,6 +217,19 @@ class PropertyViewIndex:
             "properties": {key: self._payload["properties"][key] for key in ordered},
             **self._retained(),
         }
+
+    def fields(self, property_key: str, fields: list[str]) -> dict[str, Any]:
+        """Project complete object members, without method-specific extraction."""
+        value = self._payload["properties"][property_key]
+        if not isinstance(value, dict):
+            raise ValueError("Field projection requires an object property.")
+        members = dict(_json_members(value))
+        requested = set(fields)
+        if requested.difference(members):
+            raise KeyError("Unknown or unavailable property fields.")
+        selected = {key: item for key, item in members.items() if key in requested}
+        return {"schema": "orca-workbench/property-fields.v1", "revision": self.revision,
+                "property_key": property_key, "field_names": list(selected), "fields": selected}
 
     def table(self, table_id: str, offset: int = 0, limit: int = 200) -> dict[str, Any]:
         """Return unmodified records, preserving filtered and source row indices."""

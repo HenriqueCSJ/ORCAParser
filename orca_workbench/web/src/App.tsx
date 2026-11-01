@@ -770,14 +770,14 @@ function App() {
   const activeDomain = domains.find((domain) => domain.id === activeView) ?? domains[0];
   const activePlugin = WORKBENCH_MODULE_PLUGINS.find(plugin => plugin.id === activeView);
   const dataState = activePlugin ? moduleDataState(activePlugin, {job: viewJob, properties, visibleKeys, tables})
-    : {keys: properties?.property_keys ?? [], ready: !session || session.has(properties?.property_keys ?? [])};
-  const scopeRequest = JSON.stringify([activeView, dataState.keys]);
+    : {keys: properties?.property_keys ?? [], fields: undefined, ready: !session || session.has(properties?.property_keys ?? [])};
+  const scopeRequest = JSON.stringify([activeView, dataState.keys, dataState.fields]);
   const selectedScopeError = scopeError?.session === session && scopeError?.request === scopeRequest ? scopeError.message : null;
   useEffect(() => {
     let cancelled = false;
     setScopeError(null);
     if (!session || dataState.ready) return;
-    void session.ensure(dataState.keys).catch(error => {
+    void session.ensureRequirements(dataState).catch(error => {
       if (!cancelled && !session.signal.aborted && !refreshChangedResult(error, session)) {
         setScopeError({session, request: scopeRequest, message: error instanceof Error ? error.message : String(error)});
       }
