@@ -1009,6 +1009,55 @@ compiled frontend and earlier checkpoints remain intact; no push or calculation.
 Retained-job bounds/session recovery, first-file parsing and CASSCF/browser
 rendering remain unfinished parts of the broader speed work.
 
+## Milestone 5B1 — standalone lossless calculation archive
+
+This foundation is separate from the running Workbench stores: it does not yet
+bound retained jobs, recover a UI session or reuse snapshots for new requests.
+`CalculationArchive` saves one canonical object once, restores complete primitive
+graphs without scientific extraction, deduplicates overlapping writes/reads and
+offers an estimated-value-byte LRU with explicit active leases. Container aliases,
+cycles, tuples, bytes, integer precision and floating-point bits survive. Derived
+views are rebuilt through the existing owner. Unsupported custom objects require
+a declared codec and fail explicitly; values are never truncated or stringified.
+
+Private snapshots authenticate bytes before reconstruction and reject class
+resolution; they are not a public pickle import format. A versioned SQLite
+catalog publishes a reference after the generated blob is durable. Failed writes
+preserve earlier entries; shutdown permits accepted I/O to finish. Storage does
+not delete sources or prior snapshots. Historical reads deliberately require no
+source access. Future live reuse must validate source dependencies and portable
+code/configuration identity; this historical archive alone cannot prove freshness.
+
+Final focused regression: 217 passed/one Windows link-privilege skip in 22.59 s
+(`m5b1-focused-release.txt`), including 19 archive cases. Checks cover exact graphs,
+restart without original input, overlapping reads/writes, pin/release/eviction,
+dead-owner bookkeeping, corruption, unsupported reducers, failed publication,
+multiple archive instances and close during a write. Large value/view destruction
+runs outside the metadata lock. The prior full 813-pass suite belongs to 6B; it
+was not rerun for this standalone, unintegrated module.
+
+Quiet controls use the three already retained complete D: captures. Fresh
+archives and zero strong budgets force cold reconstruction; ORCA parsing is
+replaced by an assertion failure. Cases rotate across three trials. All nine
+saved/restored complete-data digests equal the 5A reference; live repeated reads
+return the same owner and released owners leave no retained weak bookkeeping.
+Median write/cold-read milliseconds: TDDFT 774.39/106.54, CASSCF 786.09/110.73,
+frequencies 251.68/34.74. The slower CASSCF write (1528.04 ms) is retained.
+These are standalone snapshot-I/O measurements, not Workbench reopen times or
+fresh-parse speedups. Captured JSON cannot establish original container aliasing;
+the independent exact-graph tests cover the codec contract.
+
+Evidence: `m5b1-archive-quiet.json` and its generated private archives, plus
+`tools/benchmark_calculation_archive.py`. RSS readings are phase endpoints, not
+peaks. Estimated Python weights can overcount atomic aliases and exclude most
+derived views, external references, allocator retention and transient I/O. Active
+leases may exceed the cache budget. No whole-application RSS or disk bound is
+claimed, and the 135 MB Native-MO source was not re-extracted for this control.
+
+Checkpoint: `checkpoint/performance-m5b1-20261101`. Workbench integration and safe
+session/live-input recovery remain 5B2/5C. No frontend, live server, numerical
+engine, raw source or calculation changed.
+
 ## Next milestones
 
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
@@ -1018,8 +1067,9 @@ rendering remain unfinished parts of the broader speed work.
    4B1/4B2 supply the server protocol/catalog activation ownership; 4A shares
    derived models and defers audit work. This is not completion of the speed goal.
 5. 5A implements versioned live calculation reuse, input validation, deduplicated
-   requests and explicit ownership. 5B/5C still require bounded retained-job
-   residency and session recovery; weak indexing alone does not bound open jobs.
+   requests and explicit ownership. 5B1 supplies a standalone lossless archive;
+   5B2/5C still require retained-job integration and safe session recovery. Weak
+   indexing and a standalone archive do not bound open jobs.
 6. 6A/6B provide isolated, memory-admitted file processes and shared interface
    dispatch with actual API/race controls. Refine workload/admission estimates
    with broader sources; keep per-file plugins sequential. Subscriber-aware
