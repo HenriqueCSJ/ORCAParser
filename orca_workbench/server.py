@@ -2,7 +2,7 @@
 
 The backend exposes the existing parser-backed service layer through a local
 HTTP API for the React/Vite interface.  It keeps job state in memory for the
-current session; no parser data is persisted unless the user requests exports.
+current session; private calculation snapshots back bounded idle result residency.
 """
 
 from __future__ import annotations
@@ -16,13 +16,14 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import weakref
 from time import monotonic
 from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -35,6 +36,8 @@ from .property_views import PropertyViewIndex, parsed_property_payload as _parse
 from .result_cache import ResultCache, snapshot_options
 from .batch_runner import BatchRunner
 from .process_runner import ProcessLimits
+from .stored_results import ArchivedResult, ResultRepository, ResultLeaseMiddleware, result_scope
+from .calculation_archive import SnapshotError
 from .rdkit_depiction import build_rdkit_2d_layout
 from .service import (
     ExportOptions,
@@ -222,20 +225,22 @@ class StoredJob:
                     result = self.result
                     if result is None or result.status != "parsed":
                         return ({"text": result.error if result else "Job has not finished.", "warnings": []}, {"snapshots": {}})
-                    if self._views_result is result and self._views is not None:
+                    if not isinstance(result, ArchivedResult) and self._views_result is result and self._views is not None:
                         return self._views
                 text = getattr(result, "provenance_text", None)
                 canonical = getattr(result, "canonical_calculation", None)
-                shared = canonical if canonical is not None and canonical.data is result.data else None
-                snapshots = (shared.views.get("snapshots.v1", lambda: snapshot_view_objects(result.data))
-                             if shared else snapshot_view_objects(result.data))
+                data = canonical.data if isinstance(result, ArchivedResult) else result.data
+                shared = canonical if canonical is not None and canonical.data is data else None
+                snapshots = (shared.views.get("snapshots.v1", lambda: snapshot_view_objects(data))
+                             if shared else snapshot_view_objects(data))
                 views = (
-                    {"text": text if text is not None else build_provenance_text(result.data), "warnings": list(result.warnings)},
+                    {"text": text if text is not None else build_provenance_text(data), "warnings": list(result.warnings)},
                     {"snapshots": snapshots},
                 )
                 with self._lock:
                     if self.result is result:
-                        self._views_result, self._views = result, views
+                        if not isinstance(result, ArchivedResult):
+                            self._views_result, self._views = result, views
                         return views
 
     def property_index(self) -> PropertyViewIndex:
@@ -250,24 +255,31 @@ class StoredJob:
             while True:
                 with self._lock:
                     result, revision = self.result, self._result_revision
-                    if (self._property_index is not None
+                    cached = self._property_index
+                    cached = cached() if isinstance(cached, weakref.ReferenceType) else cached
+                    if (cached is not None
                             and self._property_index_result is result
-                            and self._property_index.revision == revision):
-                        return self._property_index
+                            and cached.revision == revision):
+                        return cached
                     anchor = job_payload(self)
-                data = result.data if result is not None and result.status == "parsed" else {}
-                payload = _parsed_property_payload(data)
                 canonical = getattr(result, "canonical_calculation", None)
+                data = (canonical.data if isinstance(result, ArchivedResult) else result.data) if result is not None and result.status == "parsed" else {}
+                payload = _parsed_property_payload(data)
                 shared = canonical if canonical is not None and canonical.data is data else None
                 layout = (shared.views.get("property-layout.v1", lambda: PropertyViewIndex(payload, 0, {}))
                           if shared else None)
                 index = (PropertyViewIndex(payload, revision, anchor, shared=layout) if layout is not None
                          else PropertyViewIndex(payload, revision, anchor))
+                if isinstance(result, ArchivedResult):
+                    # External index users retain the owner. The idle job holds
+                    # only a weak index, so catalogs cannot defeat eviction.
+                    index._calculation_owner = canonical
                 with self._lock:
                     if self.result is result and self._result_revision == revision:
                         # Queued/running catalogs must reflect current progress.
                         if result is not None and result.status == "parsed":
-                            self._property_index_result, self._property_index = result, index
+                            self._property_index_result = result
+                            self._property_index = weakref.ref(index) if isinstance(result, ArchivedResult) else index
                         return index
 
 
@@ -290,10 +302,12 @@ class WorkbenchClosedError(RuntimeError):
 class WorkbenchStore:
     """Thread-safe in-memory state for one Workbench server session."""
 
-    def __init__(self, *, process_limits=None, minimum_source_bytes=3 * 1024**2, temporary_root=None):
+    def __init__(self, *, process_limits=None, minimum_source_bytes=3 * 1024**2, temporary_root=None,
+                 result_archive_root=None, result_memory_bytes=256 * 1024**2, archive_results=True):
         self._lock = threading.RLock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orca-workbench-web")
         self._result_cache = ResultCache()
+        self._results = ResultRepository(root=result_archive_root, resident_budget_bytes=result_memory_bytes, enabled=archive_results)
         self._batch_runner = BatchRunner(process_limits, minimum_source_bytes=minimum_source_bytes, temporary_root=temporary_root)
         self._closed = False
         self._batches: dict[str, StoredBatch] = {}
@@ -354,6 +368,16 @@ class WorkbenchStore:
         self._executor.shutdown(wait=False, cancel_futures=True)
         for batch in batches:
             self._finish_queued_batch(batch)
+        # An accepted inline parse may still be unwinding. Let its completion
+        # callback close storage after all executor-owned work has finished.
+        self._close_results_when_idle()
+
+    def _close_results_when_idle(self):
+        with self._lock:
+            active = any(batch.status == "running" for batch in self._batches.values())
+            close = self._closed and not active
+        if close:
+            self._results.close()
 
     @staticmethod
     def _finish_queued_batch(batch):
@@ -395,17 +419,19 @@ class WorkbenchStore:
                 on_start=lambda index: batch.jobs[index].start(),
                 on_progress=lambda index, stage, message: batch.jobs[index].report_progress(stage, message),
                 on_result=lambda index, result: batch.jobs[index].finish(result),
+                prepare_result=lambda result: self._results.retain(result, self._result_cache),
             )
 
             if export_options.compare_markdown:
                 try:
                     compare_dir = export_options.output_dir or batch.jobs[0].path.parent
-                    written = write_comparison_report(
-                        batch_results,
-                        compare_dir,
-                        detail_scope=export_options.detail_scope,
-                        goat_max_relative_energy_kcal_mol=export_options.goat_max_relative_energy_kcal_mol,
-                    )
+                    with result_scope():
+                        written = write_comparison_report(
+                            batch_results,
+                            compare_dir,
+                            detail_scope=export_options.detail_scope,
+                            goat_max_relative_energy_kcal_mol=export_options.goat_max_relative_energy_kcal_mol,
+                        )
                     with batch._lock:
                         batch.comparison_path = str(written) if written else None
                 except Exception as exc:  # noqa: BLE001
@@ -420,10 +446,12 @@ class WorkbenchStore:
         finally:
             with batch._lock:
                 batch.status = "finished"
+            self._close_results_when_idle()
 
 
 
-def create_app(*, process_limits=None, minimum_source_bytes=3 * 1024**2, temporary_root=None) -> FastAPI:
+def create_app(*, process_limits=None, minimum_source_bytes=3 * 1024**2, temporary_root=None,
+               result_archive_root=None, result_memory_bytes=256 * 1024**2, archive_results=True) -> FastAPI:
     """Build the FastAPI application."""
 
     @asynccontextmanager
@@ -435,7 +463,12 @@ def create_app(*, process_limits=None, minimum_source_bytes=3 * 1024**2, tempora
 
     app = FastAPI(title="ORCA Workbench", version=__version__, lifespan=lifespan)
     app.state.workbench_store = WorkbenchStore(process_limits=process_limits,
-        minimum_source_bytes=minimum_source_bytes, temporary_root=temporary_root)
+        minimum_source_bytes=minimum_source_bytes, temporary_root=temporary_root,
+        result_archive_root=result_archive_root, result_memory_bytes=result_memory_bytes, archive_results=archive_results)
+    app.add_middleware(ResultLeaseMiddleware)
+    @app.exception_handler(SnapshotError)
+    async def snapshot_unavailable(request, exc):
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
     install_volume_routes(app)
     install_wavefunction_routes(app)
 
@@ -1014,7 +1047,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--parse-workers", type=int, default=2, help="Maximum independent-file workers; 1 keeps serial parsing.")
     parser.add_argument("--parse-memory-mib", type=int, default=4096, help="Active parser-worker memory allowance in MiB.")
     parser.add_argument("--parse-reserve-mib", type=int, default=1024, help="System memory headroom kept available in MiB.")
+    parser.add_argument("--result-memory-mib", type=int, default=256, help="Idle calculation value allowance in MiB; active requests may exceed it.")
+    parser.add_argument("--result-archive-dir", type=Path, help="Private calculation snapshot directory for this session.")
     args = parser.parse_args(argv)
+    if args.result_memory_mib < 0:
+        parser.error("The result memory allowance cannot be negative.")
     try:
         limits = ProcessLimits(max_workers=args.parse_workers, memory_budget_bytes=args.parse_memory_mib * 1024**2,
                                system_reserve_bytes=args.parse_reserve_mib * 1024**2)
@@ -1024,7 +1061,8 @@ def main(argv: list[str] | None = None) -> None:
     import uvicorn
 
     uvicorn.run(
-        create_app(process_limits=limits),
+        create_app(process_limits=limits, result_memory_bytes=args.result_memory_mib * 1024**2,
+                   result_archive_root=args.result_archive_dir),
         host=args.host,
         port=args.port,
     )

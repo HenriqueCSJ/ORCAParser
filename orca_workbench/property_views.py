@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import weakref
 from typing import Any
 
 
@@ -119,6 +120,7 @@ class PropertyViewIndex:
         from .table_queries import QUERY_SCHEMA, TableQueryIndex
         self.revision = revision
         self._payload = payload
+        self._shared_layout = shared
         if shared is not None:
             if (payload["property_keys"] != shared._payload["property_keys"]
                     or any(value is not shared._payload["properties"][key] for key, value in payload["properties"].items())):
@@ -151,7 +153,17 @@ class PropertyViewIndex:
             "property_fields": {"schema": "orca-workbench/property-fields.v1"},
             **self._retained(),
         }
-        self._queries = shared._queries if shared is not None else TableQueryIndex(self._resolve_table)
+        if shared is not None:
+            self._queries = shared._queries
+        else:
+            owner = weakref.ref(self)
+            def resolve(table_id):
+                index = owner()
+                if index is None:
+                    raise RuntimeError("The owning property catalog has been released.")
+                return index._resolve_table(table_id)
+            # A bound resolver would form an index/query/data retention cycle.
+            self._queries = TableQueryIndex(resolve)
 
     def _retained(self) -> dict[str, Any]:
         return {key: self._payload[key] for key in ("retained_backend_sections", "retained_backend_note")}

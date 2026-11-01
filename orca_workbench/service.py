@@ -549,6 +549,14 @@ def write_comparison_report(
 ) -> Path | None:
     """Write a comparison report for successfully parsed jobs."""
 
+    from .stored_results import result_scope
+    with result_scope():
+        return _write_comparison_report(results, output_dir, detail_scope=detail_scope,
+            goat_max_relative_energy_kcal_mol=goat_max_relative_energy_kcal_mol)
+
+
+def _write_comparison_report(results, output_dir, *, detail_scope, goat_max_relative_energy_kcal_mol):
+
     parsers = [
         result.parser
         for result in results

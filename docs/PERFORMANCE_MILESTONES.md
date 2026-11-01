@@ -1058,6 +1058,89 @@ Checkpoint: `checkpoint/performance-m5b1-20261101`. Workbench integration and sa
 session/live-input recovery remain 5B2/5C. No frontend, live server, numerical
 engine, raw source or calculation changed.
 
+## Milestone 5B2 — integrate idle result residency
+
+Web and Tk retain lightweight job facades instead of full parser/data graphs.
+The shared archive owns idle canonical values, with a default 256 MiB allowance
+in estimated Python value bytes. BatchRunner prepares these references before
+publication, so the batch result list and Tk event queue do not independently
+retain every completed calculation. Job summaries, progress, warnings and output
+paths remain available without reading snapshots. Legacy parser results without
+a canonical contract remain unchanged and are counted as unmanaged. Storage or
+codec failure preserves the successful in-memory result with an explicit warning;
+the idle bound does not cover these fallbacks.
+
+HTTP leases span ASGI response encoding, streaming and background response work.
+Nested synchronous operations share one request scope. Tk previews and comparison
+exports use the same lease scope; active operations may exceed the idle budget.
+Background internal-field tasks retain their exact canonical owner until terminal
+completion/cancellation. No numerical field/spectral owner is duplicated. Job
+catalog references are weak for archived results, snapshot views remain with the
+canonical owner, and query resolvers avoid a data-retention reference cycle.
+
+Evicted results reopen within the same session through recorded snapshot
+references. The existing primary/configuration key and complete companion-input
+checks still apply, with dependency validation repeated after disk restoration.
+This avoids extraction on valid disk-backed reopens. Historical job views remain
+exact after the source changes, while a new open validates the current inputs.
+Runtime identities are intentionally not portable across Python restarts;
+session recovery and portable code/schema/configuration identities remain 5C.
+Corrupt snapshots produce an explicit unavailable response, without silently
+rerunning scientific extraction. Existing metadata and earlier files survive.
+
+The server exposes `--result-memory-mib` and `--result-archive-dir`. Default
+private storage is a separate generated session under local application data,
+created lazily and preserved on close. No disk bound/automatic deletion is
+introduced. The value allowance is not a whole-application RSS limit: active
+workers/leases, exports, prepared field buffers, most derived view allocations,
+external references, unsupported plugins and the allocator remain outside it.
+
+Full final-code regression: 844 passed/two existing skips in 448.31 s
+(`m5b2-full-release.txt`). Twelve new ownership cases include streamed responses,
+response errors, concurrent scopes, weak catalog release, complete comparison
+equality, background fields, same-size/restored-mtime edits, source mutation
+during disk restore and explicit corruption failure. Initial test-only routes
+were incorrectly added after the SPA catchall; corrected registration and the
+earlier failed log are retained.
+
+Actual API controls alternate detached 5B1 and the integration in fresh clients
+over three quiet rounds. A 64 MiB allowance deliberately forces eviction; the
+production default is 256 MiB. First batch seconds before: 13.905/13.563/13.998;
+after: 14.782/14.667/14.379. Median 13.905 -> 14.667 s is **5.5% slower** due to
+the new storage work. Reopen medians 105.65 -> 313.36 ms include 100 ms status
+polling and disk restoration. All eighteen fresh and eighteen reopened results
+retain complete reference data; each client extracts three files only, and
+reopens start no new workers. Metadata polling starts no disk loads. Catalog,
+page, provenance and snapshot requests pass with the same native table counts.
+
+Median post-batch idle parent RSS after explicit GC: 200,978,432 -> 158,797,824
+bytes (191.67 -> 151.44 MiB, 21.0% lower). After view requests: 203,927,552 ->
+162,938,880 bytes (194.48 -> 155.39 MiB, 20.1% lower). These are endpoints, not
+peaks or universal savings. A separate one-trial-per-root memory control samples
+tree peaks 540.36 -> 544.08 MiB: no peak reduction is established. Its instrumented
+durations are not clean speed measurements. The final archive retains one
+56.56 MiB estimated calculation under the forced budget, without fallback,
+unmanaged results, outstanding leases or extractions on reopen.
+
+Evidence: `m5b2-retention-speed-final-quiet.json`,
+`m5b2-retention-memory-quiet.json` and their original groups, plus
+`tools/benchmark_workbench_retention.py`. An initial harness zipped manifest
+order against API-sorted discovery order, correctly failing a mismatched digest;
+the driver now identifies cases by source path. That failed control is preserved
+and excluded. Timing excludes later full-data verification and view requests,
+TCP and browser rendering; host load/OS caches remain uncontrolled. Project
+tests/builds did not overlap accepted timings. No general speedup is claimed.
+
+An additional real-source smoke with the production 256 MiB allowance passes
+complete data, all view checks and reopen identity with three retained values,
+three writes and zero disk loads (`m5b2-default-residency-smoke.json`). This single
+run is a default-path correctness check, not another controlled speed claim.
+
+Checkpoint: `checkpoint/performance-m5b2-20261101`. User set a stop boundary of
+at most twenty further minutes from 11:32:37 UTC on 1 November 2026, then pause
+the Goal even if broader work remains. No later milestone was begun. Previous
+5B1 checkpoint and all raw D: sources/live servers remain preserved.
+
 ## Next milestones
 
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
@@ -1068,8 +1151,9 @@ engine, raw source or calculation changed.
    derived models and defers audit work. This is not completion of the speed goal.
 5. 5A implements versioned live calculation reuse, input validation, deduplicated
    requests and explicit ownership. 5B1 supplies a standalone lossless archive;
-   5B2/5C still require retained-job integration and safe session recovery. Weak
-   indexing and a standalone archive do not bound open jobs.
+   5B2 integrates idle result ownership, request/task leases and source-validated
+   session-only disk reuse. 5C still requires portable identity/session recovery;
+   allocator, derived-view and unsupported-plugin memory need further controls.
 6. 6A/6B provide isolated, memory-admitted file processes and shared interface
    dispatch with actual API/race controls. Refine workload/admission estimates
    with broader sources; keep per-file plugins sequential. Subscriber-aware

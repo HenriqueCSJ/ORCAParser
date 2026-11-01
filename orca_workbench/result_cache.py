@@ -147,12 +147,25 @@ class ResultCache:
         self._lock = threading.RLock()
         self._ready: dict[tuple, dict[tuple[InputRecord, ...], weakref.ReferenceType[CanonicalCalculation]]] = {}
         self._pending: dict[tuple, Future] = {}
-        self._counts = {"builds": 0, "hits": 0, "waits": 0, "invalidations": 0}
+        self._locations = weakref.WeakKeyDictionary()
+        self._stored = {}
+        self._counts = {"builds": 0, "hits": 0, "waits": 0, "invalidations": 0, "disk_hits": 0}
 
     def info(self):
         with self._lock:
             return {**self._counts, "resident_calculations": sum(len(bucket) for bucket in self._ready.values()),
-                    "in_flight": len(self._pending)}
+                    "in_flight": len(self._pending), "stored_versions": sum(len(rows) for rows in self._stored.values())}
+
+    def remember_snapshot(self, value, archive, reference):
+        """Session-only identity: reuse an evicted value after fresh input checks.
+
+        Runtime plugin identities stay in this process. This does not implement
+        portable cache keys or recovery of a session after restarting Python.
+        """
+        with self._lock:
+            for key in self._locations.get(value, ()):
+                if value.reusable:
+                    self._stored.setdefault(key, {})[value.inputs] = (archive, reference)
 
     def _retain_weakly(self, key, value):
         cache = weakref.ref(self)
@@ -169,6 +182,7 @@ class ResultCache:
 
         value_inputs = value.inputs
         self._ready.setdefault(key, {})[value_inputs] = weakref.ref(value, released)
+        self._locations.setdefault(value, set()).add(key)
 
     def acquire(self, context: CacheContext, path, build: Callable[[SourceInputs], CanonicalCalculation], notify):
         path = Path(path)
@@ -179,12 +193,26 @@ class ResultCache:
                 references = tuple(self._ready.get(key, {}).values())
                 ready = [value for reference in reversed(references) if (value := reference()) is not None]
                 pending = self._pending.get(key)
+                stored = tuple(self._stored.get(key, {}).items())
             for candidate in ready:
                 if inputs_match(candidate.inputs):
                     with self._lock:
                         self._counts["hits"] += 1
                     notify("reusing", "Using calculation data already opened")
                     return candidate
+            for records, (archive, reference) in reversed(stored):
+                if inputs_match(records):
+                    # Disk I/O and dependency checks never hold the cache lock.
+                    # Archive load deduplication retains one restored owner.
+                    value = archive.get(reference)
+                    if not inputs_match(value.inputs):
+                        raise SourceChangedError("Output or companion files changed while restoring. Open them again when writing has finished.")
+                    with self._lock:
+                        self._retain_weakly(key, value)
+                        self._counts["hits"] += 1
+                        self._counts["disk_hits"] += 1
+                    notify("reusing", "Restoring calculation data already opened")
+                    return value
             if pending is None:
                 with self._lock:
                     # Another opener may have published a matching version

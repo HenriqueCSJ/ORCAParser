@@ -23,7 +23,8 @@ class BatchRunner:
             return {"closed": self._closed, "processes": self._processes.info() if self._processes else None}
 
     def run(self, paths, planned_options, *, sections, plugin_options, result_cache,
-            parse_function=service.parse_orca_file, on_start=None, on_progress=None, on_result=None):
+            parse_function=service.parse_orca_file, on_start=None, on_progress=None, on_result=None,
+            prepare_result=None):
         if len(paths) != len(planned_options):
             raise ValueError("Every file requires its own predetermined export options.")
         options = dict(plugin_options or {})
@@ -65,6 +66,8 @@ class BatchRunner:
                 if parallel:
                     keywords.update(process_runner=processes, _expected_plan=plan)
                 result = parse_function(path, **keywords)
+                if prepare_result is not None:
+                    result = prepare_result(result)
             except Exception as exc:
                 result = service.WorkbenchResult(path=path, status="failed", error=str(exc))
             with self._lock:

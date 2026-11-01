@@ -170,6 +170,7 @@ class _Generation:
     source: dict[str, Any]
     data: dict[str, Any] | None
     cache_key: tuple[str, str, str]
+    calculation_owner: Any = None
     status: str = "queued"
     progress: float = 0.0
     message: str = "Waiting for the internal field generator."
@@ -230,7 +231,8 @@ class GenerationQueue:
         # Parsed Workbench results are immutable snapshots. Capture this one,
         # rather than looking up the active job again in the worker thread.
         result = job.result
-        data = result.data
+        owner = getattr(result, "canonical_calculation", None)
+        data = owner.data if owner is not None else result.data
         if request.source_route == "saved":
             try:
                 _stage, selected = self.native.source(request.job_id, request.native_source_id, request.toolchain_id)
@@ -266,6 +268,9 @@ class GenerationQueue:
                                 "source_route": request.source_route, "orbital_file": selected.get("orbital_file"),
                                 "density_name": selected.get("density_name"), "toolchain_id": request.toolchain_id}, data,
                                (request.job_id, snapshot_id, request.mo_block_id))
+            # A background task outlives its HTTP request. Keep this exact
+            # canonical owner until completion/cancellation, including queued work.
+            task.calculation_owner = owner
             self._tasks[task.id] = task
             task.future = self._executor.submit(self._run, task)
             return task.snapshot()
@@ -324,6 +329,7 @@ class GenerationQueue:
     def _finish(self, task: _Generation, status: str, message: str, error: str | None = None):
         task.status, task.message, task.error = status, message, error
         task.data = None  # Completed records never retain parsed matrices.
+        task.calculation_owner = None
 
     def _run(self, task: _Generation):
         engine = None

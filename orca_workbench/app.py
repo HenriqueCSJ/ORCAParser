@@ -16,6 +16,8 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Any
 from .result_cache import ResultCache
 from .batch_runner import BatchRunner
+from .stored_results import ResultRepository, result_scope
+from .calculation_archive import SnapshotError
 
 from .service import (
     ExportOptions,
@@ -44,6 +46,7 @@ class OrcaWorkbenchApp:
         self.event_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orca-workbench")
         self._result_cache = ResultCache()
+        self._results_repository = ResultRepository()
         self._batch_runner = BatchRunner()
         self.running = False
 
@@ -305,6 +308,8 @@ class OrcaWorkbenchApp:
                 paths, planned_options, sections=sections, plugin_options=plugin_options,
                 result_cache=getattr(self, "_result_cache", None), parse_function=parse_orca_file,
                 on_start=lambda index: self.event_queue.put(("started", paths[index])), on_result=finished,
+                prepare_result=lambda result: self._results_repository.retain(result, self._result_cache)
+                    if getattr(self, "_results_repository", None) is not None else result,
             )
 
             if export_options.compare_markdown:
@@ -326,6 +331,8 @@ class OrcaWorkbenchApp:
                     self.event_queue.put(("result", WorkbenchResult(path=path, status="failed", error=str(exc))))
         finally:
             self.event_queue.put(("done", None))
+            if getattr(self, "_closing", False):
+                self._results_repository.close()
 
     def _selected_sections(self) -> list[str] | None:
         selected = [self.section_choices[index].key for index in self.section_list.curselection()]
@@ -431,10 +438,15 @@ class OrcaWorkbenchApp:
             self._set_preview_text(f"Parse failed:\n{result.error}", "", "", "")
             return
 
-        summary = result.summary.as_text() if result.summary else "No summary available."
-        provenance = result.provenance_text if result.provenance_text is not None else build_provenance_text(result.data)
-        snapshots = preview_json_views(result.data)
-        outputs = self._format_outputs(result)
+        try:
+            with result_scope():
+                summary = result.summary.as_text() if result.summary else "No summary available."
+                provenance = result.provenance_text if result.provenance_text is not None else build_provenance_text(result.data)
+                snapshots = preview_json_views(result.data)
+                outputs = self._format_outputs(result)
+        except SnapshotError as exc:
+            self._set_preview_text("Stored calculation could not be loaded.", str(exc), "", self._format_outputs(result))
+            return
         self._set_preview_text(summary, provenance, snapshots, outputs)
 
     def _format_outputs(self, result: WorkbenchResult) -> str:
@@ -490,8 +502,11 @@ class OrcaWorkbenchApp:
             messagebox.showerror("ORCA Workbench", f"Could not open folder:\n{exc}")
 
     def _on_close(self) -> None:
+        self._closing = True
         self._batch_runner.close()
         self.executor.shutdown(wait=False, cancel_futures=True)
+        if not self.running:
+            self._results_repository.close()
         self.root.destroy()
 
 
