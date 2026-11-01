@@ -750,6 +750,13 @@ searches the original line and preserves its captured text. Namespace marker
 keys by plugin, for example `my_plugin:cycle`. Conflicting definitions for the
 same key are rejected; identical declarations share their events.
 
+Workbench result reuse is opt-in. Parser sections and calculation families can
+declare `cache_version="1"` when their interpretation is deterministic and all
+external input dependencies are tracked. Unversioned extensions continue to
+parse normally with reuse disabled. See
+[the live result cache contract](docs/WORKBENCH_RESULT_CACHE.md) for input
+ownership, versioning, concurrent requests and lifetime requirements.
+
 The parser freezes the active declarations and builds one `SourceIndex` per
 parse. `BaseModule` receives it as `self.source_index`; standalone module
 callers can use `self.source_index_for(lines, markers)` to build an isolated

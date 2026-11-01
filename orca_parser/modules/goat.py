@@ -222,13 +222,14 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("goat", GOATModule),
+        ParserSectionPlugin("goat", GOATModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="goat", section_keys=("goat",)),
     ),
     calculation_families=(
         CalculationFamilyPlugin(
+            cache_version="1",
             family="goat",
             default_calculation_label="GOAT Conformer Search",
             matcher=_matches_goat,

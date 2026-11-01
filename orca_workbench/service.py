@@ -17,6 +17,7 @@ the existing output writers.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import copy
 import json
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -42,12 +43,17 @@ from orca_parser.parser import is_auxiliary_orca_file
 from orca_parser.parser_section_registry import (
     get_parser_section_alias_map,
     get_registered_parser_section_plugins,
+    iter_active_parser_section_plugins,
+    resolve_requested_parser_sections,
+    get_parser_registry_revision,
 )
+from orca_parser.job_family_registry import get_registered_calculation_family_plugins, get_family_registry_revision
 from orca_parser.plugin_discovery import (
     bootstrap_plugin_bundles,
     get_registered_plugin_options,
 )
 from orca_parser.render_options import RENDER_OPTION_UNSET
+from .result_cache import CanonicalCalculation, ResultCache, cache_context
 
 
 ORCA_OUTPUT_EXTENSIONS = {".out", ".log"}
@@ -175,6 +181,8 @@ class WorkbenchResult:
     warnings: list[str] = field(default_factory=list)
     error: str = ""
     provenance_text: str | None = None
+    # The job owns this immutable calculation; exports/warnings remain per job.
+    canonical_calculation: CanonicalCalculation | None = field(default=None, repr=False, compare=False)
 
 
 def discover_orca_outputs(paths: Iterable[str | Path]) -> list[Path]:
@@ -293,6 +301,7 @@ def parse_orca_file(
     plugin_options: Mapping[str, Any] | None = None,
     export_options: ExportOptions | None = None,
     progress_callback: Callable[[str, str], None] | None = None,
+    result_cache: ResultCache | None = None,
 ) -> WorkbenchResult:
     """Parse one ORCA file through :class:`ORCAParser`.
 
@@ -312,6 +321,61 @@ def parse_orca_file(
             except Exception:  # noqa: BLE001
                 # An optional UI observer must not alter parser results.
                 pass
+
+    if result_cache is not None:
+        try:
+            requested = tuple(sections) if isinstance(sections, (list, tuple)) else sections
+            registry_revision = (get_parser_registry_revision(), get_family_registry_revision())
+            plugins = tuple(iter_active_parser_section_plugins(resolve_requested_parser_sections(requested)))
+            families = get_registered_calculation_family_plugins()
+            if registry_revision != (get_parser_registry_revision(), get_family_registry_revision()):
+                raise RuntimeError("Parser plugins changed while opening this output. Open it again.")
+            prepared = cache_context(file_path, ORCAParser, plugins, plugin_options, families, registry_revision)
+            if prepared is not None:
+                context, options = prepared, prepared.options
+                report_progress("checking", "Checking output and companion files")
+
+                def build(inputs):
+                    report_progress("parsing", "Reading output and extracting calculation data")
+                    parsed = ORCAParser(file_path, plugin_options=copy.deepcopy(options))
+                    data = parsed.parse(source_inputs=inputs, section_plugins=plugins)
+                    parsed_warnings = tuple(collect_warnings(data))
+                    report_progress("summarizing", "Preparing calculation details")
+                    # Do not clear the parser's source list: a plugin may have
+                    # deliberately retained it as reported data. The temporary
+                    # parser simply goes out of scope after extraction.
+                    return CanonicalCalculation(data=data, warnings=parsed_warnings,
+                        summary=build_workbench_summary(data, file_path, warning_count=len(parsed_warnings)),
+                        provenance_text=build_provenance_text(data, warnings=parsed_warnings))
+
+                canonical = result_cache.acquire(context, file_path, build, report_progress)
+                if Path.cwd() != context.working_directory:
+                    raise RuntimeError("The working folder changed while opening this output. Open it again.")
+                current = tuple(iter_active_parser_section_plugins(resolve_requested_parser_sections(requested)))
+                current_families = get_registered_calculation_family_plugins()
+                if (len(current) != len(plugins) or any(a is not b for a, b in zip(current, plugins))
+                        or registry_revision != (get_parser_registry_revision(), get_family_registry_revision())
+                        or len(current_families) != len(families)
+                        or any(a is not b for a, b in zip(current_families, families))):
+                    raise RuntimeError("Parser plugins changed while opening this output. Open it again.")
+                # Writers need only data. A lightweight facade avoids retaining
+                # another complete raw output or sharing mutable job state.
+                parser = ORCAParser(file_path, plugin_options=copy.deepcopy(options))
+                parser.data = canonical.data
+                parser.context = dict(canonical.data.get("context") or {})
+                warnings = list(canonical.warnings)
+                output_paths = []
+                if export_options is not None:
+                    if any((export_options.write_json, export_options.write_csv,
+                            export_options.write_markdown, export_options.write_hdf5)):
+                        report_progress("exporting", "Writing selected exports")
+                    output_paths = _write_outputs(parser, file_path, export_options, warnings)
+                summary = replace(canonical.summary, warning_count=len(warnings))
+                return WorkbenchResult(path=file_path, status="parsed", data=canonical.data, parser=parser,
+                    summary=summary, output_paths=output_paths, warnings=warnings,
+                    provenance_text=canonical.provenance_text, canonical_calculation=canonical)
+        except Exception as exc:  # noqa: BLE001
+            return WorkbenchResult(path=file_path, status="failed", error=str(exc))
 
     report_progress("parsing", "Reading output and extracting calculation data")
     try:

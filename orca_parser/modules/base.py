@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
 
 from ..source_index import SourceIndex, SourceMarker
+from ..source_inputs import SourceInputs
 
 
 class BaseModule(ABC):
@@ -39,6 +40,11 @@ class BaseModule(ABC):
         """
         self.context = context
         self.source_index: SourceIndex | None = None
+        self.source_inputs: SourceInputs | None = None
+
+    def bind_source_inputs(self, inputs: SourceInputs | None) -> None:
+        """Receive the parse's optional immutable external-file reader."""
+        self.source_inputs = inputs
 
     def bind_source_index(self, source_index: SourceIndex) -> None:
         """Receive the parser's shared, read-only lexical index."""

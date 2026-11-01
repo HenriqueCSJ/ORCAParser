@@ -756,6 +756,112 @@ output reservations, failure/cancellation handling and result-equality/race
 benchmarks before enabling them. Development used one bounded browser-test
 helper; accepted timing runs were sequential without competing project checks.
 
+## Milestone 5A — one live calculation owner
+
+The web and Tk stores now supply one result owner to the parsing service.
+Eligible repeated opens share the complete scientific data, warning scan,
+summary preparation, provenance, table layout/query cache and supporting
+snapshots. Job IDs/revisions, progress, mutable summaries, configuration facades,
+export reservations and export warnings remain independent. No new numerical
+or spectral engine was added. Temporary parser/source buffers are released;
+intentional source fragments inside reported data remain intact.
+
+Reuse is explicitly versioned for parser sections and calculation families.
+Undeclared extensions and unsupported/cyclic option values keep ordinary parsing
+with reuse disabled. The key includes typed options, paths/working directory,
+the resolved primary target, ordered runtime plugin/family identities/versions
+and registry revisions. Registry A/B/A changes cannot silently validate an old
+in-flight configuration. Scientific interpretation still belongs to the plugins.
+
+The primary bytes and recorded companion contents are checked with full hashes,
+including same-size edits with restored timestamps. Missing files, metadata and
+glob inventories are dependencies too. Cube inventories use existence/type/size,
+without reading giant cube contents. Scan counts and structures share a frozen
+sidecar read. Relative reads are pinned to the opening folder. Observed changes
+while reading/building/waiting reject publication and permit retry; a changed
+working folder cannot redirect exports. This is validation of observed inputs,
+not a filesystem transaction or a lock against later external writes.
+
+In-flight requests deduplicate outside the short metadata lock. Shared build or
+view failures can be retried. Completed entries are weak, retaining no extra
+scientific payload after all owners release it. Multiple still-owned companion
+versions support A/B/A reopening; identical late publication keeps one owner.
+Existing partial-result reporting survives module exceptions, but those results
+are not retained for reuse, allowing a later open to retry a temporary failure.
+This does not yet bound the store's retained job history or recover sessions
+after restart. Those remain 5B/5C. The cache/input/plugin contract is documented
+in [WORKBENCH_RESULT_CACHE.md](WORKBENCH_RESULT_CACHE.md).
+
+Quiet controls compare 4B3C (`762c400`) without reuse to the new owner. Each has
+three trials per real TDDFT, CASSCF and frequency output, round-robin, retaining
+the first result during reopens. Before has one reopen per trial (18 opens);
+the first after control has three (36 opens). Complete data digests match, and
+all 27 after reopens perform zero parser, warning, summary, provenance, table
+tree or snapshot walks. Actual scientific data/table/query owners are identical.
+The complete raw samples remain in the external performance directory.
+
+Initial repeated-service medians, before -> after:
+
+- TDDFT: 8.277 s -> 35.47 ms.
+- CASSCF: 12.661 s -> 37.48 ms.
+- Frequencies: 2.757 s -> 8.37 ms.
+
+Repeated supporting/catalog medians separately fall from 40.96/33.87/15.86 ms
+to 0.187/0.161/0.189 ms. First-open medians were 8.564/12.974/2.807 s before
+and 8.093/12.203/2.819 s after. These controls do not establish a fresh-parser
+speedup; frequency first-open is slightly slower and host/OS caches are
+uncontrolled. The service timing includes complete source/dependency freshness
+reads, but excludes exports, HTTP encoding, network and browser rendering.
+
+A separate 135,428,645-byte real Native-MO output took 82.102 s first and
+240.58/247.72 ms on two reopens. Its complete digest matches the retained M3
+result with both 1943x1943 coefficient blocks (7,550,498 coefficients). This is
+a one-trial large-file check, not a three-trial comparative first-parse claim.
+Raw output lines retained by the new parser facades are zero, versus about
+5.7–33.0 MB logical raw-line objects on these three older facades. This is an
+object-retention diagnostic, not measured process RSS or a claim that reported
+source fragments have been removed. No raw source or ORCA calculation changed.
+
+After the companion-version and family-contract corrections, a final quiet
+three-trial control passed all 36 opens and 27 zero-extraction reopens, with
+complete data digests again equal to before. Reopen medians were
+49.25/47.90/13.86 ms; supporting/catalog medians 0.341/0.365/0.444 ms.
+First-open medians were 13.872/18.876/4.186 s, slower than both earlier sets.
+These worse samples are retained. No other project tests/builds ran alongside
+accepted timing sets, but external host load/OS state remain uncontrolled; these
+controls establish live reuse, not a first-parse improvement or the isolated
+cost of the final guards. First-time parsing remains part of the active goal.
+The large-MO control predates these final identity/publication guards and is
+retained as a diagnostic, not a final-version comparative timing claim.
+
+Reports/harness: `m5a-before-quiet.json`, `m5a-after-quiet.json`,
+`m5a-after-final-quiet.json`, `m5a-large-mo-quiet.json`, private manifests and
+`tools/benchmark_workbench_result_cache.py`.
+
+First complete backend run passed 744 checks/one skip before later hardening.
+A later run had 757 passes/two skips and one new test failure: a prior integration
+test deliberately installed an unversioned drop-in extension, so selecting all
+sections correctly bypassed reuse. The shared-failure test now explicitly selects
+the cacheable SCF plan; it also passes after that drop-in integration test.
+Final focused checks, including the subsequent partial-module retry guard:
+148 passed/one skip. The preceding family-contract run had 147 passes/one skip.
+Native Windows link creation is unavailable; the separate resolved-target
+identity test passes. Failed/earlier receipts are preserved.
+
+After the user resumed work, the final-code complete backend suite passed:
+763 passed/two skips in 551.39 s (`m5a-full-backend-resumed.txt`). The skips are
+unavailable user-supplied Raman samples and Windows symlink creation privileges.
+This run includes the last partial-module retry guard. No tests ran alongside
+the accepted benchmarks. Repository whitespace checks pass. Local checkpoint:
+`checkpoint/performance-m5a-20261031`; no push or retained-server restart.
+
+No frontend source changed in 5A. Fresh TestClient apps exercise the new service
+and API ownership; the preserved 8788 Python process still runs the older backend
+and retains its original jobs. This does not resolve first-time parsing or the
+known CASSCF state-to-Spectra browser latency. File/plugin parsing remains
+sequential. Bounded independent-file processes belong to milestone 6, following
+the remaining lifetime/recovery work and measured memory/race checks.
+
 ## Next milestones
 
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
@@ -764,8 +870,9 @@ helper; accepted timing runs were sequential without competing project checks.
    all controls and profile production rendering before further UI speed claims.
    4B1/4B2 supply the server protocol/catalog activation ownership; 4A shares
    derived models and defers audit work. This is not completion of the speed goal.
-5. Bounded, versioned canonical result cache, source-change validation,
-   deduplicated in-flight requests, explicit ownership and session recovery.
+5. 5A implements versioned live calculation reuse, input validation, deduplicated
+   requests and explicit ownership. 5B/5C still require bounded retained-job
+   residency and session recovery; weak indexing alone does not bound open jobs.
 6. Isolated, memory-budgeted workers across independent files. Keep plugins
    sharing mutable context sequential until dependencies/inputs are explicit.
 7. Shared worker services for costly browser analysis/search/sort, virtualized

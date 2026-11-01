@@ -339,7 +339,7 @@ PLUGIN_BUNDLES = (
             ),
         ),
         parser_sections=(
-            ParserSectionPlugin("scf", SCFModule, always_include=True),
+            ParserSectionPlugin("scf", SCFModule, always_include=True, cache_version="1"),
         ),
     ),
     PluginBundle(
@@ -355,6 +355,7 @@ PLUGIN_BUNDLES = (
         ),
         calculation_families=(
             CalculationFamilyPlugin(
+                cache_version="1",
                 family="single_point",
                 default_calculation_label="Single Point",
                 matcher=_matches_single_point,

@@ -40,10 +40,16 @@ class ParserSectionPlugin:
     module_class: type["BaseModule"]
     always_include: bool = False
     source_markers: tuple[SourceMarker, ...] = ()
+    # Explicit opt-in: deterministic extraction from output/options, with all
+    # external reads routed through the bound SourceInputs owner. Undeclared
+    # extensions keep ordinary parsing and are never silently cached.
+    cache_version: str | None = None
 
     def __post_init__(self) -> None:
         # A caller-provided list cannot change the declarations of a live parse.
         object.__setattr__(self, "source_markers", tuple(self.source_markers))
+        if self.cache_version is not None and (not isinstance(self.cache_version, str) or not self.cache_version.strip()):
+            raise ValueError("A parser cache version must be a nonempty string or None.")
 
 
 @dataclass(frozen=True)

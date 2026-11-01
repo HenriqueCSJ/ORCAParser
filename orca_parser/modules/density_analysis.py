@@ -17,6 +17,7 @@ from ..output.markdown_section_registry import MarkdownSectionPlugin
 from ..parser_section_plugin import ParserSectionAlias, ParserSectionPlugin
 from ..plugin_bundle import PluginBundle, PluginMetadata
 from ..source_index import SourceIndex, SourceMarker
+from ..source_inputs import SourceInputs
 from .base import BaseModule
 from .dipole import parse_dipole_moment_blocks
 from .nbo import NBOModule
@@ -74,7 +75,7 @@ class DensityAnalysisModule(BaseModule):
         starts = _find_density_population_starts(lines)
         formations = _parse_mp2_density_formations(lines, source_index)
         dipoles = _parse_density_dipoles(lines, source_index)
-        sidecars = _detect_density_sidecars(self.context)
+        sidecars = _detect_density_sidecars(self.context, self.source_inputs)
 
         if not starts and not formations and not dipoles and not sidecars:
             return None
@@ -495,7 +496,7 @@ def _coerce_scalar(value: str) -> Any:
     return cleaned
 
 
-def _detect_density_sidecars(context: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _detect_density_sidecars(context: Dict[str, Any], inputs: SourceInputs | None = None) -> List[Dict[str, Any]]:
     source_dir = context.get("source_dir")
     source_stem = context.get("source_stem")
     if not source_dir or not source_stem:
@@ -509,17 +510,18 @@ def _detect_density_sidecars(context: Dict[str, Any]) -> List[Dict[str, Any]]:
         (".mp2nat", "mp2_natural_orbitals"),
     ):
         path = directory / f"{source_stem}{suffix}"
-        if path.exists():
-            sidecars.append({"role": role, "file": path.name, "size_bytes": path.stat().st_size})
+        if (inputs.exists(path) if inputs is not None else path.exists()):
+            size = inputs.info(path).size_bytes if inputs is not None else path.stat().st_size
+            sidecars.append({"role": role, "file": path.name, "size_bytes": size})
             seen.add(path.name)
     for pattern in (f"{source_stem}*.cube", f"{source_stem}*.cub", f"{source_stem}*.plt"):
-        for path in sorted(directory.glob(pattern)):
-            if not path.is_file() or path.name in seen:
+        for path in sorted(inputs.glob(directory, pattern) if inputs is not None else directory.glob(pattern)):
+            if not (inputs.is_file(path) if inputs is not None else path.is_file()) or path.name in seen:
                 continue
             sidecars.append({
                 "role": _density_plot_sidecar_role(path),
                 "file": path.name,
-                "size_bytes": path.stat().st_size,
+                "size_bytes": inputs.info(path).size_bytes if inputs is not None else path.stat().st_size,
             })
             seen.add(path.name)
     return sidecars
@@ -831,7 +833,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("density_analysis", DensityAnalysisModule, source_markers=_SOURCE_MARKERS),
+        ParserSectionPlugin("density_analysis", DensityAnalysisModule, source_markers=_SOURCE_MARKERS, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="density_analysis", section_keys=("density_analysis",)),

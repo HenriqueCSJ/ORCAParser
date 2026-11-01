@@ -3812,7 +3812,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("casscf", CASSCFModule, source_markers=_SOURCE_MARKERS),
+        ParserSectionPlugin("casscf", CASSCFModule, source_markers=_SOURCE_MARKERS, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(
@@ -3826,6 +3826,7 @@ PLUGIN_BUNDLE = PluginBundle(
     ),
     calculation_families=(
         CalculationFamilyPlugin(
+            cache_version="1",
             family="casscf",
             default_calculation_label="CASSCF",
             matcher=_matches_casscf,

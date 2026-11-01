@@ -622,7 +622,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        *(ParserSectionPlugin(key, module_cls) for key, module_cls in POPULATION_MODULES),
+        *(ParserSectionPlugin(key, module_cls, cache_version="1") for key, module_cls in POPULATION_MODULES),
     ),
     parser_aliases=(
         ParserSectionAlias(

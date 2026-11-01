@@ -678,7 +678,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("solvation", SolvationModule),
+        ParserSectionPlugin("solvation", SolvationModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="solvation", section_keys=("solvation",)),

@@ -31,6 +31,7 @@ from .volume_api import install_volume_routes
 from .wavefunction_api import install_wavefunction_routes
 from .molecule_graph import resolve_molecule_graph_from_data, resolve_rdkit_molecule_graph
 from .property_views import PropertyViewIndex, parsed_property_payload as _parsed_property_payload
+from .result_cache import ResultCache
 from .rdkit_depiction import build_rdkit_2d_layout
 from .service import (
     ExportOptions,
@@ -221,9 +222,13 @@ class StoredJob:
                     if self._views_result is result and self._views is not None:
                         return self._views
                 text = getattr(result, "provenance_text", None)
+                canonical = getattr(result, "canonical_calculation", None)
+                shared = canonical if canonical is not None and canonical.data is result.data else None
+                snapshots = (shared.views.get("snapshots.v1", lambda: snapshot_view_objects(result.data))
+                             if shared else snapshot_view_objects(result.data))
                 views = (
                     {"text": text if text is not None else build_provenance_text(result.data), "warnings": list(result.warnings)},
-                    {"snapshots": snapshot_view_objects(result.data)},
+                    {"snapshots": snapshots},
                 )
                 with self._lock:
                     if self.result is result:
@@ -248,7 +253,13 @@ class StoredJob:
                         return self._property_index
                     anchor = job_payload(self)
                 data = result.data if result is not None and result.status == "parsed" else {}
-                index = PropertyViewIndex(_parsed_property_payload(data), revision, anchor)
+                payload = _parsed_property_payload(data)
+                canonical = getattr(result, "canonical_calculation", None)
+                shared = canonical if canonical is not None and canonical.data is data else None
+                layout = (shared.views.get("property-layout.v1", lambda: PropertyViewIndex(payload, 0, {}))
+                          if shared else None)
+                index = (PropertyViewIndex(payload, revision, anchor, shared=layout) if layout is not None
+                         else PropertyViewIndex(payload, revision, anchor))
                 with self._lock:
                     if self.result is result and self._result_revision == revision:
                         # Queued/running catalogs must reflect current progress.
@@ -275,6 +286,7 @@ class WorkbenchStore:
     def __init__(self):
         self._lock = threading.RLock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orca-workbench-web")
+        self._result_cache = ResultCache()
         self._batches: dict[str, StoredBatch] = {}
         self._jobs: dict[str, StoredJob] = {}
 
@@ -340,6 +352,7 @@ class WorkbenchStore:
                         plugin_options=plugin_options,
                         export_options=job_options,
                         progress_callback=job.report_progress,
+                        result_cache=self._result_cache,
                     )
                 except Exception as exc:  # noqa: BLE001
                     result = WorkbenchResult(path=job.path, status="failed", error=str(exc))

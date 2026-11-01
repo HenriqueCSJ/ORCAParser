@@ -199,7 +199,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("dipole", DipoleMomentModule),
+        ParserSectionPlugin("dipole", DipoleMomentModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="dipole", section_keys=("dipole",)),

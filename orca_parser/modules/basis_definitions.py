@@ -366,5 +366,5 @@ class BasisDefinitionsModule(BaseModule):
 PLUGIN_BUNDLE = PluginBundle(
     metadata=PluginMetadata(key="basis_definitions", name="Printed Orbital Basis Definitions",
                             short_help="Preserves orbital PrintBasis primitives, contractions, geometry, and mapping diagnostics."),
-    parser_sections=(ParserSectionPlugin("basis_definitions", BasisDefinitionsModule),),
+    parser_sections=(ParserSectionPlugin("basis_definitions", BasisDefinitionsModule, cache_version="1"),),
 )

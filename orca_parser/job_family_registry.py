@@ -30,7 +30,9 @@ second home for chemistry knowledge.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import wraps
 from pathlib import Path
+import threading
 from typing import Any, Callable, Dict, Iterable, List, Sequence
 
 from .render_options import RenderOptions
@@ -88,6 +90,13 @@ class CalculationFamilyPlugin:
     render_comparison_sections: FamilyComparisonSectionBuilder | None = None
     csv_writers: Sequence[FamilyCSVWriter] = field(default_factory=tuple)
     comparison_order: int = 50
+    # Opt in only when classification/labels are deterministic from the
+    # parser-owned data and context, without untracked external inputs.
+    cache_version: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.cache_version is not None and (not isinstance(self.cache_version, str) or not self.cache_version.strip()):
+            raise ValueError("A family cache version must be a nonempty string or None.")
 
     def special_electronic_state_label(
         self,
@@ -125,8 +134,27 @@ class CalculationFamilyPlugin:
 
 
 _CALCULATION_FAMILY_PLUGINS: List[CalculationFamilyPlugin] = []
+_REGISTRY_LOCK = threading.RLock()
+_REGISTRY_REVISION = 0
 
 
+def _registration(function):
+    @wraps(function)
+    def call(*args, **kwargs):
+        global _REGISTRY_REVISION
+        with _REGISTRY_LOCK:
+            result = function(*args, **kwargs)
+            _REGISTRY_REVISION += 1
+            return result
+    return call
+
+
+def get_family_registry_revision() -> int:
+    with _REGISTRY_LOCK:
+        return _REGISTRY_REVISION
+
+
+@_registration
 def register_calculation_family_plugin(
     plugin: CalculationFamilyPlugin,
     *,
@@ -155,7 +183,8 @@ def register_calculation_family_plugin(
 
 def get_registered_calculation_family_plugins() -> tuple[CalculationFamilyPlugin, ...]:
     """Return registered family plugins in match / render order."""
-    return tuple(_CALCULATION_FAMILY_PLUGINS)
+    with _REGISTRY_LOCK:
+        return tuple(_CALCULATION_FAMILY_PLUGINS)
 
 
 def _fallback_calculation_label(calculation_type: str) -> str:

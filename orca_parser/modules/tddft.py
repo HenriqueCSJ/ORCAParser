@@ -2673,6 +2673,7 @@ PLUGIN_BUNDLES = (
         ),
         calculation_families=(
             CalculationFamilyPlugin(
+                cache_version="1",
                 family="excited_state_optimization",
                 default_calculation_label="Excited-State Geometry Optimization",
                 matcher=_matches_excited_state_optimization,
@@ -2686,7 +2687,7 @@ PLUGIN_BUNDLES = (
             ),
         ),
         parser_sections=(
-            ParserSectionPlugin("tddft", TDDFTModule, source_markers=TDDFTModule._SOURCE_MARKERS),
+            ParserSectionPlugin("tddft", TDDFTModule, source_markers=TDDFTModule._SOURCE_MARKERS, cache_version="1"),
         ),
         parser_aliases=(
             ParserSectionAlias(name="tddft", section_keys=("tddft",)),

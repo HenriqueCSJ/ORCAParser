@@ -16,6 +16,7 @@ from ..job_series import get_surface_scan_series
 from ..parser_section_plugin import ParserSectionAlias, ParserSectionPlugin
 from ..plugin_bundle import PluginBundle, PluginMetadata
 from ..render_options import RenderOptions
+from ..source_inputs import SourceInputs
 from .base import BaseModule
 
 
@@ -302,10 +303,10 @@ def _parse_surface_blocks(lines: List[str], n_parameters: int) -> Dict[str, List
     return surfaces
 
 
-def _parse_relaxscan_dat(path: Path, n_parameters: int) -> List[Dict[str, Any]]:
+def _parse_relaxscan_dat(path: Path, n_parameters: int, inputs: SourceInputs | None = None) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     try:
-        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        content = (inputs.read_text(path) if inputs is not None else path.read_text(encoding="utf-8", errors="replace")).splitlines()
     except OSError:
         return rows
 
@@ -323,9 +324,9 @@ def _parse_relaxscan_dat(path: Path, n_parameters: int) -> List[Dict[str, Any]]:
     return rows
 
 
-def _count_xyz_frames(path: Path) -> Optional[int]:
+def _count_xyz_frames(path: Path, inputs: SourceInputs | None = None) -> Optional[int]:
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = (inputs.read_text(path) if inputs is not None else path.read_text(encoding="utf-8", errors="replace")).splitlines()
     except OSError:
         return None
 
@@ -352,9 +353,10 @@ def _parse_xyz_frames(
     *,
     max_frames: int = _MAX_STRUCTURE_FRAMES,
     max_total_atoms: int = _MAX_STRUCTURE_ATOMS,
+    inputs: SourceInputs | None = None,
 ) -> tuple[List[Dict[str, Any]], bool]:
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = (inputs.read_text(path) if inputs is not None else path.read_text(encoding="utf-8", errors="replace")).splitlines()
     except OSError:
         return [], False
 
@@ -414,7 +416,7 @@ def _parse_xyz_frames(
     return frames, truncated
 
 
-def _detect_sidecar_files(source_path: Path) -> Dict[str, Any]:
+def _detect_sidecar_files(source_path: Path, inputs: SourceInputs | None = None) -> Dict[str, Any]:
     base = source_path.with_suffix("")
     candidates = {
         "actual_surface_dat": base.with_suffix(".relaxscanact.dat"),
@@ -426,7 +428,7 @@ def _detect_sidecar_files(source_path: Path) -> Dict[str, Any]:
 
     sidecars: Dict[str, Any] = {}
     for key, candidate in candidates.items():
-        if candidate.exists():
+        if (inputs.exists(candidate) if inputs is not None else candidate.exists()):
             sidecars[key] = str(candidate)
 
     allxyz_path = None
@@ -435,7 +437,7 @@ def _detect_sidecar_files(source_path: Path) -> Dict[str, Any]:
     elif "xyzall" in sidecars:
         allxyz_path = Path(sidecars["xyzall"])
     if allxyz_path is not None:
-        frame_count = _count_xyz_frames(allxyz_path)
+        frame_count = _count_xyz_frames(allxyz_path, inputs)
         if frame_count is not None:
             sidecars["allxyz_frame_count"] = frame_count
 
@@ -670,12 +672,12 @@ class SurfaceScanModule(BaseModule):
             scf_surface = surfaces.get("scf_energy", [])
 
         source_path = Path(self.context.get("source_path", ""))
-        sidecars = _detect_sidecar_files(source_path) if source_path else {}
+        sidecars = _detect_sidecar_files(source_path, self.source_inputs) if source_path else {}
 
         if n_parameters and not actual_surface and sidecars.get("actual_surface_dat"):
-            actual_surface = _parse_relaxscan_dat(Path(sidecars["actual_surface_dat"]), n_parameters)
+            actual_surface = _parse_relaxscan_dat(Path(sidecars["actual_surface_dat"]), n_parameters, self.source_inputs)
         if n_parameters and not scf_surface and sidecars.get("scf_surface_dat"):
-            scf_surface = _parse_relaxscan_dat(Path(sidecars["scf_surface_dat"]), n_parameters)
+            scf_surface = _parse_relaxscan_dat(Path(sidecars["scf_surface_dat"]), n_parameters, self.source_inputs)
 
         parameter_labels = [parameter["label"] for parameter in parameters]
         steps = _merge_step_data(
@@ -690,7 +692,7 @@ class SurfaceScanModule(BaseModule):
         structure_frames_truncated = False
         allxyz_value = sidecars.get("allxyz") or sidecars.get("xyzall")
         if allxyz_value:
-            structure_frames, structure_frames_truncated = _parse_xyz_frames(Path(allxyz_value))
+            structure_frames, structure_frames_truncated = _parse_xyz_frames(Path(allxyz_value), inputs=self.source_inputs)
             _associate_structure_frames(steps, structure_frames,
                                         [row.get("step") for row in step_targets])
 
@@ -755,13 +757,14 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("surface_scan", SurfaceScanModule),
+        ParserSectionPlugin("surface_scan", SurfaceScanModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="scan", section_keys=("surface_scan",)),
     ),
     calculation_families=(
         CalculationFamilyPlugin(
+            cache_version="1",
             family="surface_scan",
             default_calculation_label="Relaxed Surface Scan",
             matcher=_matches_surface_scan,

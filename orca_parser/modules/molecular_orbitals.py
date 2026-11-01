@@ -400,5 +400,5 @@ PLUGIN_BUNDLE = PluginBundle(
                             short_help="Every printed MO coefficient matrix with source boundaries, spin identity, and precision.",
                             description="Self-registering molecular-orbital coefficient parser; preserves individual print blocks and diagnoses incomplete or unsupported matrices without field evaluation.",
                             docs_path="README.md", examples=("orca_parser job.out --sections molecular_orbitals",)),
-    parser_sections=(ParserSectionPlugin("molecular_orbitals", MolecularOrbitalsModule),),
+    parser_sections=(ParserSectionPlugin("molecular_orbitals", MolecularOrbitalsModule, cache_version="1"),),
 )

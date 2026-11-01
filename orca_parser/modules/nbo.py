@@ -1598,7 +1598,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("nbo", NBOModule),
+        ParserSectionPlugin("nbo", NBOModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="nbo", section_keys=("nbo",)),

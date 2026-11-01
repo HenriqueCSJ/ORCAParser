@@ -489,13 +489,14 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("geom_opt", GeomOptModule),
+        ParserSectionPlugin("geom_opt", GeomOptModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="opt", section_keys=("geom_opt", "density_analysis")),
     ),
     calculation_families=(
         CalculationFamilyPlugin(
+            cache_version="1",
             family="geometry_optimization",
             default_calculation_label="Geometry Optimization",
             matcher=_matches_geometry_optimization,

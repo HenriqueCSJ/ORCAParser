@@ -42,6 +42,8 @@ def test_batch_finishes_after_destination_creation_failure(monkeypatch, tmp_path
 
     destination = tmp_path / "existing-file"
     destination.write_text("keep", encoding="utf-8")
+    for name in ("a.out", "b.out"):
+        (tmp_path / name).write_text("fixture output for the injected parser", encoding="utf-8")
     monkeypatch.setattr(service, "ORCAParser", Parser)
     store = server.WorkbenchStore()
     try:

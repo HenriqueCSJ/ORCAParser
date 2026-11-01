@@ -912,7 +912,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("vibrations", VibrationsModule),
+        ParserSectionPlugin("vibrations", VibrationsModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="freq", section_keys=("vibrations",)),

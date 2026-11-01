@@ -14,6 +14,7 @@ import queue
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
+from .result_cache import ResultCache
 
 from .service import (
     ExportOptions,
@@ -41,6 +42,7 @@ class OrcaWorkbenchApp:
 
         self.event_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orca-workbench")
+        self._result_cache = ResultCache()
         self.running = False
 
         self.section_choices = available_section_choices()
@@ -300,6 +302,7 @@ class OrcaWorkbenchApp:
                         sections=sections,
                         plugin_options=plugin_options,
                         export_options=job_options,
+                        result_cache=getattr(self, "_result_cache", None),
                     )
                 except Exception as exc:  # noqa: BLE001
                     result = WorkbenchResult(path=path, status="failed", error=str(exc))

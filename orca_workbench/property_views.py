@@ -115,21 +115,27 @@ class PropertyViewIndex:
     row records; pages/scopes reference original values until HTTP encoding.
     """
 
-    def __init__(self, payload: dict[str, Any], revision: int, job: dict[str, Any]):
+    def __init__(self, payload: dict[str, Any], revision: int, job: dict[str, Any], *, shared: PropertyViewIndex | None = None):
         from .table_queries import QUERY_SCHEMA, TableQueryIndex
         self.revision = revision
         self._payload = payload
-        self._tables: dict[str, _TableLocation] = {}
-        named_roots = []
-        for key in payload["property_keys"]:
-            self._walk(payload["properties"][key], key, (), set(), named_roots)
-        # Append block-owned tables after the legacy traversal. Existing IDs
-        # remain stable; named bundles are independent of a scientific method.
-        # Candidate roots come from the existing record scan: do not walk the
-        # complete property tree a second time just to look for named bundles.
-        for row, key, segments, ancestors in named_roots:
-            block = {"key": row["key"], "title": row["title"], "segments": list(segments)}
-            self._walk_named_blocks(row, key, segments, ancestors, block)
+        if shared is not None:
+            if (payload["property_keys"] != shared._payload["property_keys"]
+                    or any(value is not shared._payload["properties"][key] for key, value in payload["properties"].items())):
+                raise ValueError("Shared table layouts require the same immutable source values.")
+            self._tables = shared._tables
+        else:
+            self._tables: dict[str, _TableLocation] = {}
+            named_roots = []
+            for key in payload["property_keys"]:
+                self._walk(payload["properties"][key], key, (), set(), named_roots)
+            # Append block-owned tables after the legacy traversal. Existing IDs
+            # remain stable; named bundles are independent of a scientific method.
+            # Candidate roots come from the existing record scan: do not walk the
+            # complete property tree a second time just to look for named bundles.
+            for row, key, segments, ancestors in named_roots:
+                block = {"key": row["key"], "title": row["title"], "segments": list(segments)}
+                self._walk_named_blocks(row, key, segments, ancestors, block)
         self.catalog = {
             "schema": "orca-workbench/property-catalog.v1",
             "revision": revision,
@@ -145,7 +151,7 @@ class PropertyViewIndex:
             "property_fields": {"schema": "orca-workbench/property-fields.v1"},
             **self._retained(),
         }
-        self._queries = TableQueryIndex(self._resolve_table)
+        self._queries = shared._queries if shared is not None else TableQueryIndex(self._resolve_table)
 
     def _retained(self) -> dict[str, Any]:
         return {key: self._payload[key] for key in ("retained_backend_sections", "retained_backend_note")}

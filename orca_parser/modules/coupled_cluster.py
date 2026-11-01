@@ -1511,8 +1511,8 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("coupled_cluster", CoupledClusterModule),
-        ParserSectionPlugin("eom_steom", EOMSTEOMModule),
+        ParserSectionPlugin("coupled_cluster", CoupledClusterModule, cache_version="1"),
+        ParserSectionPlugin("eom_steom", EOMSTEOMModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(
@@ -1546,6 +1546,7 @@ PLUGIN_BUNDLE = PluginBundle(
     ),
     calculation_families=(
         CalculationFamilyPlugin(
+            cache_version="1",
             family="eom_steom",
             default_calculation_label="EOM / STEOM-CCSD",
             matcher=_matches_eom_steom,
@@ -1553,6 +1554,7 @@ PLUGIN_BUNDLE = PluginBundle(
             comparison_order=42,
         ),
         CalculationFamilyPlugin(
+            cache_version="1",
             family="coupled_cluster",
             default_calculation_label="Coupled Cluster",
             matcher=_matches_coupled_cluster,
