@@ -757,6 +757,11 @@ parse normally with reuse disabled. See
 [the live result cache contract](docs/WORKBENCH_RESULT_CACHE.md) for input
 ownership, versioning, concurrent requests and lifetime requirements.
 
+Eligible multi-file Workbench batches use bounded processes through the same
+parser service. Single/small/unsupported plans keep serial processing. See
+[parallel parsing](docs/WORKBENCH_PARALLEL_PARSING.md) for plugin compatibility,
+memory admission, launch settings and measured limits.
+
 The parser freezes the active declarations and builds one `SourceIndex` per
 parse. `BaseModule` receives it as `self.source_index`; standalone module
 callers can use `self.source_index_for(lines, markers)` to build an isolated

@@ -62,6 +62,15 @@ def _thaw(value):
     return data
 
 
+def snapshot_options(options):
+    """Snapshot value-based options; preserve opaque legacy object identities."""
+    values = dict(options or {})
+    try:
+        return _thaw(_freeze(values))
+    except (TypeError, RuntimeError):
+        return values
+
+
 @dataclass(frozen=True)
 class CacheContext:
     key: tuple

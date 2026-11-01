@@ -31,6 +31,48 @@ class ProcessRunCancelled(ProcessRunError):
     pass
 
 
+def verify_worker_exit(record, timeout_ms=1000):
+    """Verify the owned process exited without relying on PID-list removal.
+
+    psutil's Windows wait adds PID-list polling even after a successful native
+    wait. A lingering kernel object can therefore cause a false liveness timeout.
+    """
+    import psutil
+    if record.get("exitcode") is None:
+        return False
+    try:
+        process = psutil.Process(record["pid"])
+        if record.get("created_at") is not None and process.create_time() != record["created_at"]:
+            return True  # The original PID has already been reused.
+    except psutil.NoSuchProcess:
+        return True
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(0x100000 | 0x1000, False, record["pid"])
+        if not handle:
+            error = ctypes.get_last_error()
+            if error == 87:  # Invalid PID: its process object is already gone.
+                return True
+            raise ctypes.WinError(error)
+        try:
+            return kernel.WaitForSingleObject(handle, timeout_ms) == 0
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        process.wait(timeout=timeout_ms / 1000)
+        return True
+    except psutil.TimeoutExpired:
+        return False
+
+
 @dataclass(frozen=True)
 class ProcessLimits:
     max_workers: int = 2

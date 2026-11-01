@@ -1,4 +1,4 @@
-# Isolated file parsing: experimental service
+# Bounded parallel file parsing
 
 Milestone 6A adds an opt-in `ProcessRunner` to `parse_orca_file`. It runs a new
 eligible calculation in a spawned process, with one sequential parser/plugin
@@ -6,10 +6,19 @@ plan inside that process. `ResultCache` remains in the parent. Reopening an
 unchanged file, including simultaneous duplicate requests, does not start
 another parser process or repeat scientific preparation.
 
-The interfaces still use their existing single-worker batch loops until the
-separate integration milestone. This service is exercised directly by the
-process tests and benchmark driver. Independent parent callers can overlap
-eligible files up to the worker and memory-admission limits.
+Milestone 6B connects both interfaces to the same `BatchRunner`. Their outer
+background queue handles one batch at a time. Within it, up to two independent
+eligible files can parse in processes. Pending task submission is bounded to
+the configured slots. Results/comparison inputs keep original file order even
+when completion notifications arrive out of order.
+
+The default dispatcher requires at least two distinct resolved sources of at
+least 3 MiB before using processes. Single-file, duplicate-only, small-file,
+unversioned and unserializable plans keep the inline sequential path. The size
+threshold is conservative, based on the smallest measured real fixture; it is
+not a universal predictor of parser cost. An eligible mixed batch still uses
+memory reservations, which can serialize large files. Worker count one keeps
+the original inline batch path.
 
 ## One interpretation, captured inputs
 
@@ -23,8 +32,17 @@ Only explicitly versioned, serializable plans use processes. Local or main-scrip
 parser classes and unserializable plans keep the ordinary inline path. Normal
 autodiscovered modules with importable classes/functions need no method-specific
 worker implementation. Unversioned extensions still parse with reuse disabled.
-Parallel batch integration must preserve sequential fallback for unsupported
-plans; it must not silently execute arbitrary legacy plugins in several threads.
+Unsupported plans keep sequential fallback; legacy plugins are never silently
+executed in several dispatch threads.
+
+Web intake snapshots typed options, selected sections and export flags before
+queueing. Opaque legacy configuration objects keep their identity and uncached
+sequential behavior. A frozen batch plan guards each eligible job: registry,
+options or factory changes reject pending work instead of falling back to legacy
+parsing inside parallel dispatch threads. The factory is captured before optional
+progress observers run. Terminal publication uses the dispatch lifetime guard,
+preventing shutdown from resurrecting a pending job. Submission/close is atomic;
+queued jobs finish explicitly and rejected submissions leave no ghost jobs.
 
 The child receives the primary content fingerprint admitted by the parent and
 pins the same working directory. It records and validates all consumed companion
@@ -77,6 +95,8 @@ ownership so one duplicate caller cannot destroy work another still needs.
 Completed canonical results remain owned by their jobs. Temporary payloads and
 process handles are cleaned after each attempt. Generated-directory deletion
 checks its resolved parent against the runner's explicit temporary root.
+Inline fallback retains the legacy non-preemptive parser. Shutdown guards its
+late job publication; per-job interruption still needs a separate owner.
 
 ## Tests and controls
 
@@ -105,3 +125,16 @@ network, HTTP encoding and scientific view rendering.
 
 See [PERFORMANCE_MILESTONES.md](PERFORMANCE_MILESTONES.md) for accepted controls,
 remaining limitations and the next integration step.
+
+## Launch configuration
+
+The modern launcher accepts `--parse-workers` (default 2; 1 keeps inline serial
+processing), `--parse-memory-mib` (default 4096) and `--parse-reserve-mib`
+(default 1024). The GUI keeps its existing appearance and module controls. Web
+server lifespan and Tk close both stop their dispatcher; the previous running
+8788 instance is preserved and picks up these changes only on a fresh launch.
+
+The actual API benchmark posts batches, polls metadata every 100 ms and verifies
+full results outside timing. Before/after roots run in fresh clients in rotated
+order; separate speed/memory modes avoid tree-sampler timing contamination.
+All exports are disabled, with an external private output directory specified.

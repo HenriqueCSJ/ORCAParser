@@ -17,7 +17,7 @@ from orca_parser.modules.base import BaseModule
 from orca_parser.parser_section_plugin import ParserSectionPlugin
 from orca_parser.source_inputs import SourceInputs, fingerprint_file
 from orca_workbench import service
-from orca_workbench.process_runner import ProcessLimits, ProcessRunner
+from orca_workbench.process_runner import ProcessLimits, ProcessRunner, verify_worker_exit
 from orca_workbench.result_cache import ResultCache
 
 
@@ -64,7 +64,7 @@ def test_process_preserves_full_data_and_reopens_one_parent_owner(source, tmp_pa
         assert one.parser is not two.parser and one.parser._lines == two.parser._lines == []
         assert runner.info()["started"] == runner.info()["completed"] == 1
         record = runner.history()[0]
-        assert record["pid"] != os.getpid() and not psutil.pid_exists(record["pid"])
+        assert record["pid"] != os.getpid() and verify_worker_exit(record)
         assert record["worker_peak_rss_bytes"] > 0 and record["transfer_read_seconds"] >= 0
         assert not list(root.iterdir())
 
@@ -160,16 +160,7 @@ def test_close_cancels_active_and_queued_builds_and_releases_resources(source, t
     for item in runner.history():
         if "pid" not in item:
             continue
-        assert item["exitcode"] is not None
-        try:
-            process = psutil.Process(item["pid"])
-            if item["created_at"] is not None and process.create_time() != item["created_at"]:
-                continue  # The OS has already reused the exited worker's PID.
-            # Windows can still list a terminated process while a kernel handle
-            # exists. Waiting verifies exit; PID-list visibility is not liveness.
-            process.wait(timeout=1)
-        except psutil.NoSuchProcess:
-            pass
+        assert verify_worker_exit(item), item
 
 
 def test_monitored_memory_overrun_fails_without_automatic_recalculation(source, tmp_path):

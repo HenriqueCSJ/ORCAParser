@@ -8,7 +8,8 @@ current session; no parser data is persisted unless the user requests exports.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from contextlib import asynccontextmanager
+from dataclasses import asdict, replace
 import argparse
 import json
 from pathlib import Path
@@ -31,7 +32,9 @@ from .volume_api import install_volume_routes
 from .wavefunction_api import install_wavefunction_routes
 from .molecule_graph import resolve_molecule_graph_from_data, resolve_rdkit_molecule_graph
 from .property_views import PropertyViewIndex, parsed_property_payload as _parsed_property_payload
-from .result_cache import ResultCache
+from .result_cache import ResultCache, snapshot_options
+from .batch_runner import BatchRunner
+from .process_runner import ProcessLimits
 from .rdkit_depiction import build_rdkit_2d_layout
 from .service import (
     ExportOptions,
@@ -280,13 +283,19 @@ class StoredBatch:
         self.warning: str = ""
 
 
+class WorkbenchClosedError(RuntimeError):
+    pass
+
+
 class WorkbenchStore:
     """Thread-safe in-memory state for one Workbench server session."""
 
-    def __init__(self):
+    def __init__(self, *, process_limits=None, minimum_source_bytes=3 * 1024**2, temporary_root=None):
         self._lock = threading.RLock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orca-workbench-web")
         self._result_cache = ResultCache()
+        self._batch_runner = BatchRunner(process_limits, minimum_source_bytes=minimum_source_bytes, temporary_root=temporary_root)
+        self._closed = False
         self._batches: dict[str, StoredBatch] = {}
         self._jobs: dict[str, StoredJob] = {}
 
@@ -300,6 +309,9 @@ class WorkbenchStore:
     ) -> StoredBatch:
         """Register and launch a background batch parse."""
 
+        sections = tuple(sections) if sections is not None and not isinstance(sections, str) else sections
+        plugin_options = snapshot_options(plugin_options)
+        export_options = replace(export_options)
         batch_id = uuid4().hex
         jobs = [
             StoredJob(job_id=uuid4().hex, batch_id=batch_id, path=path)
@@ -307,10 +319,18 @@ class WorkbenchStore:
         ]
         batch = StoredBatch(batch_id, jobs)
         with self._lock:
+            if self._closed:
+                raise WorkbenchClosedError("The Workbench is closing and cannot accept files.")
             self._batches[batch_id] = batch
             for job in jobs:
                 self._jobs[job.id] = job
-        self._executor.submit(self._run_batch, batch_id, sections, plugin_options, export_options)
+            try:
+                self._executor.submit(self._run_batch, batch_id, sections, plugin_options, export_options)
+            except RuntimeError as exc:
+                self._batches.pop(batch_id, None)
+                for job in jobs:
+                    self._jobs.pop(job.id, None)
+                raise WorkbenchClosedError("File processing is unavailable.") from exc
         return batch
 
     def get_batch(self, batch_id: str) -> StoredBatch | None:
@@ -325,6 +345,25 @@ class WorkbenchStore:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def close(self):
+        """Stop new batches and shut down this store's active file processes."""
+        with self._lock:
+            self._closed = True
+            batches = tuple(self._batches.values())
+        self._batch_runner.close()
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        for batch in batches:
+            self._finish_queued_batch(batch)
+
+    @staticmethod
+    def _finish_queued_batch(batch):
+        with batch._lock:
+            if batch.status != "queued":
+                return
+            for job in batch.jobs:
+                job.finish(WorkbenchResult(path=job.path, status="failed", error="Workbench closed before opening this output."))
+            batch.status = "finished"
+
     def _run_batch(
         self,
         batch_id: str,
@@ -337,27 +376,26 @@ class WorkbenchStore:
         batch = self.get_batch(batch_id)
         if batch is None:
             return
+        with self._lock:
+            closed = self._closed
+        if closed:
+            self._finish_queued_batch(batch)
+            return
         with batch._lock:
+            if batch.status != "queued":
+                return
             batch.status = "running"
 
         batch_results: list[WorkbenchResult] = []
         try:
             planned_options = batch_export_options([job.path for job in batch.jobs], export_options)
-            for job, job_options in zip(batch.jobs, planned_options):
-                job.start()
-                try:
-                    result = parse_orca_file(
-                        job.path,
-                        sections=sections,
-                        plugin_options=plugin_options,
-                        export_options=job_options,
-                        progress_callback=job.report_progress,
-                        result_cache=self._result_cache,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    result = WorkbenchResult(path=job.path, status="failed", error=str(exc))
-                batch_results.append(result)
-                job.finish(result)
+            batch_results = self._batch_runner.run(
+                [job.path for job in batch.jobs], planned_options, sections=sections, plugin_options=plugin_options,
+                result_cache=self._result_cache, parse_function=parse_orca_file,
+                on_start=lambda index: batch.jobs[index].start(),
+                on_progress=lambda index, stage, message: batch.jobs[index].report_progress(stage, message),
+                on_result=lambda index, result: batch.jobs[index].finish(result),
+            )
 
             if export_options.compare_markdown:
                 try:
@@ -385,11 +423,19 @@ class WorkbenchStore:
 
 
 
-def create_app() -> FastAPI:
+def create_app(*, process_limits=None, minimum_source_bytes=3 * 1024**2, temporary_root=None) -> FastAPI:
     """Build the FastAPI application."""
 
-    app = FastAPI(title="ORCA Workbench", version=__version__)
-    app.state.workbench_store = WorkbenchStore()
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            app.state.workbench_store.close()
+
+    app = FastAPI(title="ORCA Workbench", version=__version__, lifespan=lifespan)
+    app.state.workbench_store = WorkbenchStore(process_limits=process_limits,
+        minimum_source_bytes=minimum_source_bytes, temporary_root=temporary_root)
     install_volume_routes(app)
     install_wavefunction_routes(app)
 
@@ -495,12 +541,13 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="No ORCA .out/.log files found.")
         export_options = _coerce_export_options(request.export_options)
         store: WorkbenchStore = app.state.workbench_store
-        batch = store.submit_batch(
-            paths=paths,
-            sections=request.sections,
-            plugin_options=request.plugin_options,
-            export_options=export_options,
-        )
+        try:
+            batch = store.submit_batch(
+                paths=paths, sections=request.sections, plugin_options=request.plugin_options,
+                export_options=export_options,
+            )
+        except WorkbenchClosedError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         return batch_payload(batch)
 
     @app.get("/api/batches/{batch_id}")
@@ -964,13 +1011,20 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Run the ORCA Workbench local web server.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--parse-workers", type=int, default=2, help="Maximum independent-file workers; 1 keeps serial parsing.")
+    parser.add_argument("--parse-memory-mib", type=int, default=4096, help="Active parser-worker memory allowance in MiB.")
+    parser.add_argument("--parse-reserve-mib", type=int, default=1024, help="System memory headroom kept available in MiB.")
     args = parser.parse_args(argv)
+    try:
+        limits = ProcessLimits(max_workers=args.parse_workers, memory_budget_bytes=args.parse_memory_mib * 1024**2,
+                               system_reserve_bytes=args.parse_reserve_mib * 1024**2)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     import uvicorn
 
     uvicorn.run(
-        "orca_workbench.server:create_app",
-        factory=True,
+        create_app(process_limits=limits),
         host=args.host,
         port=args.port,
     )

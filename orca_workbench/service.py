@@ -294,6 +294,37 @@ def available_plugin_options():
     return get_registered_plugin_options()
 
 
+@dataclass(frozen=True)
+class PreparedParseRequest:
+    parser_type: Any
+    requested: Any
+    plugins: tuple
+    families: tuple
+    registry_revision: tuple
+    context: Any
+
+    def same_configuration(self, other):
+        # Only the source path varies across jobs in a frozen batch. Identity
+        # wrappers and typed options avoid deep comparisons of scientific data.
+        if self.context is None or other.context is None:
+            return False
+        one, two = self.context.key, other.context.key
+        return one[:2] + one[3:] == two[:2] + two[3:]
+
+
+def prepare_parse_request(path, sections, plugin_options):
+    """Capture one parser/configuration plan before source work begins."""
+    parser_type = ORCAParser
+    requested = tuple(sections) if sections is not None and not isinstance(sections, str) else sections
+    revision = (get_parser_registry_revision(), get_family_registry_revision())
+    plugins = tuple(iter_active_parser_section_plugins(resolve_requested_parser_sections(requested)))
+    families = get_registered_calculation_family_plugins()
+    if (revision != (get_parser_registry_revision(), get_family_registry_revision()) or ORCAParser is not parser_type):
+        raise RuntimeError("Parser configuration changed while opening this output. Open it again.")
+    context = cache_context(path, parser_type, plugins, plugin_options, families, revision)
+    return PreparedParseRequest(parser_type, requested, plugins, families, revision, context)
+
+
 def parse_orca_file(
     path: str | Path,
     *,
@@ -303,6 +334,7 @@ def parse_orca_file(
     progress_callback: Callable[[str, str], None] | None = None,
     result_cache: ResultCache | None = None,
     process_runner=None,
+    _expected_plan: PreparedParseRequest | None = None,
 ) -> WorkbenchResult:
     """Parse one ORCA file through :class:`ORCAParser`.
 
@@ -325,21 +357,22 @@ def parse_orca_file(
 
     if result_cache is not None:
         try:
-            requested = tuple(sections) if isinstance(sections, (list, tuple)) else sections
-            registry_revision = (get_parser_registry_revision(), get_family_registry_revision())
-            plugins = tuple(iter_active_parser_section_plugins(resolve_requested_parser_sections(requested)))
-            families = get_registered_calculation_family_plugins()
-            if registry_revision != (get_parser_registry_revision(), get_family_registry_revision()):
-                raise RuntimeError("Parser plugins changed while opening this output. Open it again.")
-            prepared = cache_context(file_path, ORCAParser, plugins, plugin_options, families, registry_revision)
+            plan = prepare_parse_request(file_path, sections, plugin_options)
+            parser_type, requested = plan.parser_type, plan.requested
+            plugins, families, registry_revision = plan.plugins, plan.families, plan.registry_revision
+            prepared = plan.context
+            if _expected_plan is not None and not plan.same_configuration(_expected_plan):
+                raise RuntimeError("Parser configuration changed during this batch. Open it again.")
             if prepared is not None:
                 context, options = prepared, prepared.options
                 report_progress("checking", "Checking output and companion files")
 
                 def build(inputs):
-                    if process_runner is not None and process_runner.supports(ORCAParser, plugins, families, options):
-                        return process_runner.extract(file_path, inputs, ORCAParser, plugins, families, options, report_progress)
-                    return extract_calculation(file_path, inputs, ORCAParser, plugins, options, report_progress)
+                    if process_runner is not None and process_runner.supports(parser_type, plugins, families, options):
+                        return process_runner.extract(file_path, inputs, parser_type, plugins, families, options, report_progress)
+                    if _expected_plan is not None:
+                        raise RuntimeError("The frozen process plan is unavailable. Open the batch again.")
+                    return extract_calculation(file_path, inputs, parser_type, plugins, options, report_progress)
 
                 canonical = result_cache.acquire(context, file_path, build, report_progress)
                 if Path.cwd() != context.working_directory:
@@ -347,13 +380,14 @@ def parse_orca_file(
                 current = tuple(iter_active_parser_section_plugins(resolve_requested_parser_sections(requested)))
                 current_families = get_registered_calculation_family_plugins()
                 if (len(current) != len(plugins) or any(a is not b for a, b in zip(current, plugins))
+                        or ORCAParser is not parser_type
                         or registry_revision != (get_parser_registry_revision(), get_family_registry_revision())
                         or len(current_families) != len(families)
                         or any(a is not b for a, b in zip(current_families, families))):
                     raise RuntimeError("Parser plugins changed while opening this output. Open it again.")
                 # Writers need only data. A lightweight facade avoids retaining
                 # another complete raw output or sharing mutable job state.
-                parser = ORCAParser(file_path, plugin_options=copy.deepcopy(options))
+                parser = parser_type(file_path, plugin_options=copy.deepcopy(options))
                 parser.data = canonical.data
                 parser.context = dict(canonical.data.get("context") or {})
                 warnings = list(canonical.warnings)

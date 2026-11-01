@@ -937,6 +937,78 @@ shutdown ownership and actual Store/API validation before enabling a default.
 No raw source, ORCA calculation, old8788 backend/jobs or compiled frontend changed.
 Checkpoint: `checkpoint/performance-m6a-20261101`; no push.
 
+## Milestone 6B — shared Workbench batch dispatch
+
+Web and Tk now use one bounded `BatchRunner`. It submits only configured active
+slots, keeps original result/comparison order and plans export names before any
+parallel completion. By default, two distinct eligible sources of at least
+3 MiB enable up to two processes; single, duplicate-only, small and unsupported
+plans keep the original inline serial path. This threshold is conservative and
+not a universal cost predictor. Memory reservations can still serialize larger
+files. The modern launcher exposes worker count/budget/reserve; worker count one
+keeps inline processing. No GUI styling, scientific engine or wire shape changed.
+
+Queued web requests snapshot typed option values, sections and export flags;
+opaque legacy values retain their identities and serial compatibility. Eligible
+batches freeze registry/options/factory identity. Configuration changes reject
+pending work instead of silently invoking legacy plugins concurrently. Factory
+capture precedes progress observers, preventing data from being built under the
+wrong cache key. Submission/close is atomic; rejected work leaves no ghost jobs,
+queued jobs finish explicitly, and a lifetime guard suppresses late publication.
+Web lifespan and Tk close stop their dispatchers. Per-job cancellation and safe
+interruption of active inline parsing remain future work.
+
+Focused checks: 198 passed/one skip (`m6b-focused-native-exit.txt`). Complete
+final-code suite: 813 passed/two skips in 586.26 s (`m6b-full-backend-release.txt`),
+covering the shared dispatcher, twenty shutdown repeats and existing parser,
+export, API and model contracts. Skips remain absent Raman examples and Windows
+link privileges. Earlier checks caught an obsolete FastAPI event-handler API,
+replaced with lifespan. Installed psutil's wait performs PID-list polling even
+after native exit; Windows verification now directly waits on a correctly typed
+kernel handle and checks creation identity. Earlier failures are retained.
+
+Actual API controls compare detached 6A (`54e1d36`, still serial interfaces) with
+the integration. Each root/trial runs in a fresh client, alternating before/after
+order across three quiet trials. Batch POST, discovery, source validation,
+transport and 100 ms status polling are included; complete-data hashes follow
+timing. All 18 fresh opens and 18 reopens pass, complete data equals the retained
+5A reference, reopened jobs have new IDs but the same data owners, and all after
+clients start exactly three processes with peak concurrency two. Reopens start
+none. All exports are disabled and raw sources remain unchanged.
+
+Three-file API batch seconds, all samples:
+
+- Before: 27.182 / 27.430 / 26.693; median 27.182.
+- After: 23.078 / 19.580 / 14.523; median 19.580, 28.0% lower.
+
+Paired gains range 15–46%; the slower after trial is retained. Pooled metadata
+poll p95 is 253.77 -> 3.82 ms in this ASGI test, indicating reduced parser/GIL
+contention in the parent, not a browser-frame or TCP latency guarantee. Reopened
+batch medians 108.62 -> 106.71 ms are essentially unchanged at the polling scale.
+This measures batch throughput, not faster cold parsing within one file.
+
+Separate one-trial-per-root API memory controls pass all complete results and
+reopens. Sampled client/process-tree peaks: 330,993,664 -> 570,261,504 bytes
+(315.66 -> 543.84 MiB). Instrumented times 39.425 -> 16.168 s are retained only
+as memory controls. Tree sampling adds overhead, shared pages can be counted
+twice and short peaks may be missed. Active-worker admission/monitoring does not
+bound total retained-session memory. The 6A Native-MO diagnostic remains the
+separate large-file check; no new large-file speed claim is made here.
+
+Evidence: `m6b-api-{speed,memory}-quiet-reviewed.json` plus original reports and
+per-client group files in the existing private performance directory. Reviewed
+copies correct an inherited direct-service header: these controls include ASGI
+metadata encoding, while excluding full-property encoding, TCP and browser work.
+Every original group/timing/memory sample is unchanged and original reports are
+preserved. The corrected driver also passes the before/after synthetic protocol
+smoke (`m6b-api-harness-smoke.json`). No project tests/builds overlapped accepted
+timings. Host load and OS caches remain uncontrolled.
+
+Checkpoint: `checkpoint/performance-m6b-20261101`. Old 8788/jobs, raw D: outputs,
+compiled frontend and earlier checkpoints remain intact; no push or calculation.
+Retained-job bounds/session recovery, first-file parsing and CASSCF/browser
+rendering remain unfinished parts of the broader speed work.
+
 ## Next milestones
 
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
@@ -948,10 +1020,10 @@ Checkpoint: `checkpoint/performance-m6a-20261101`; no push.
 5. 5A implements versioned live calculation reuse, input validation, deduplicated
    requests and explicit ownership. 5B/5C still require bounded retained-job
    residency and session recovery; weak indexing alone does not bound open jobs.
-6. 6A validates opt-in isolated file processes, memory admission and controls.
-   6B must integrate scheduling into both interfaces with frozen plans,
-   small/unsupported serial fallback and actual batch/API/race controls. Keep
-   plugins sharing mutable context sequential until dependencies are explicit.
+6. 6A/6B provide isolated, memory-admitted file processes and shared interface
+   dispatch with actual API/race controls. Refine workload/admission estimates
+   with broader sources; keep per-file plugins sequential. Subscriber-aware
+   cancellation and safe inline interruption remain unfinished.
 7. Shared worker services for costly browser analysis/search/sort, virtualized
    rendering and retained/paused scene resources, guided by measured traces.
 8. Lazy specialist/plugin code and version-aware static asset caching.

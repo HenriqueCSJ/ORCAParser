@@ -15,6 +15,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 from .result_cache import ResultCache
+from .batch_runner import BatchRunner
 
 from .service import (
     ExportOptions,
@@ -43,6 +44,7 @@ class OrcaWorkbenchApp:
         self.event_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orca-workbench")
         self._result_cache = ResultCache()
+        self._batch_runner = BatchRunner()
         self.running = False
 
         self.section_choices = available_section_choices()
@@ -292,22 +294,18 @@ class OrcaWorkbenchApp:
         export_options: ExportOptions,
     ) -> None:
         batch_results: list[WorkbenchResult] = []
+        completed = set()
         try:
             planned_options = batch_export_options(paths, export_options)
-            for path, job_options in zip(paths, planned_options):
-                self.event_queue.put(("started", path))
-                try:
-                    result = parse_orca_file(
-                        path,
-                        sections=sections,
-                        plugin_options=plugin_options,
-                        export_options=job_options,
-                        result_cache=getattr(self, "_result_cache", None),
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    result = WorkbenchResult(path=path, status="failed", error=str(exc))
-                batch_results.append(result)
+            def finished(index, result):
                 self.event_queue.put(("result", result))
+                completed.add(index)
+            dispatcher = getattr(self, "_batch_runner", None) or BatchRunner()
+            batch_results = dispatcher.run(
+                paths, planned_options, sections=sections, plugin_options=plugin_options,
+                result_cache=getattr(self, "_result_cache", None), parse_function=parse_orca_file,
+                on_start=lambda index: self.event_queue.put(("started", paths[index])), on_result=finished,
+            )
 
             if export_options.compare_markdown:
                 try:
@@ -323,8 +321,9 @@ class OrcaWorkbenchApp:
                     self.event_queue.put(("batch_warning", f"comparison.md export failed: {exc}"))
         except Exception as exc:  # noqa: BLE001
             self.event_queue.put(("batch_warning", f"Batch processing failed: {exc}"))
-            for path in paths[len(batch_results):]:
-                self.event_queue.put(("result", WorkbenchResult(path=path, status="failed", error=str(exc))))
+            for index, path in enumerate(paths):
+                if index not in completed:
+                    self.event_queue.put(("result", WorkbenchResult(path=path, status="failed", error=str(exc))))
         finally:
             self.event_queue.put(("done", None))
 
@@ -491,6 +490,7 @@ class OrcaWorkbenchApp:
             messagebox.showerror("ORCA Workbench", f"Could not open folder:\n{exc}")
 
     def _on_close(self) -> None:
+        self._batch_runner.close()
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()
 
