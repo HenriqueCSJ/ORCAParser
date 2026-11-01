@@ -862,6 +862,81 @@ known CASSCF state-to-Spectra browser latency. File/plugin parsing remains
 sequential. Bounded independent-file processes belong to milestone 6, following
 the remaining lifetime/recovery work and measured memory/race checks.
 
+## Milestone 6A — isolated per-file process controls
+
+An opt-in `ProcessRunner` offloads eligible cache-miss calculations. Parent
+canonical ownership deduplicates duplicates and reopens. Inline/process paths
+call one extraction service; plugins within each file stay sequential. Captured
+family plans are context-scoped rather than globally replaced. Child companion
+observations are adopted and revalidated against the parent's admitted primary.
+Exports and output reservations remain per job in the parent. Child data uses
+trusted, exclusive internal transport files, with the child exiting before the
+parent materializes its owner; user inputs are never unpickled.
+
+Admission permits two workers with a 4 GiB worker budget, 1 GiB system reserve
+and a conservative byte-size reservation. RSS checks are sampled, not kernel
+limits; this does not bound retained parent job history. A file reserving the
+complete budget runs alone. Native child pools use one thread. Crashes, observed
+overruns and shutdown do not automatically repeat extraction. Partial-module
+reporting remains retryable without caching the failed section. See
+[WORKBENCH_PARALLEL_PARSING.md](WORKBENCH_PARALLEL_PARSING.md).
+
+Final focused verification: 183 passed/one native-symlink skip in 46.25 s,
+`m6a-targeted-exit-final.txt`. Includes real processes, an importable versioned
+extension, duplicate/independent opens, primary/companion edits, registry A/B/A,
+dependency adoption, six independently reserved exports, failure/recovery,
+resource/setup failures and twenty active/queued shutdown repeats. Initial tests
+exposed Windows closed-pipe EOF handling and conditional join cleanup. Further
+observations showed a listed PID with confirmed termination and native wait
+success; tests verify exit/creation identity rather than immediate PID-list
+disappearance. Earlier failed receipts/diagnostics are retained. No frontend
+code changed.
+
+Accepted controls are sequential, without competing project tests/builds. Fresh
+client per trial/mode, three rotated trials, the same three TDDFT, CASSCF and
+frequency D: outputs, all complete digests equal to 5A, all warm reopens sharing
+parent owners without another worker. Source validation, startup, preparation,
+serialization, receipt and cleanup are included. These measure the service,
+excluding browser, HTTP encoding and network. Host/OS load is uncontrolled;
+every sample is retained.
+
+Clean speed controls (`m6a-speed-quiet.json`), batch seconds:
+
+- Inline: 26.251 / 26.261 / 27.044; median26.261.
+- One process: 29.381 / 34.670 / 33.906; median33.906 (29.1% slower).
+- Two processes: 15.697 / 18.200 / 16.077; median16.077 (38.8% lower than
+  inline, 52.6% lower than one process).
+
+Median child startup is about0.98–1.00 s; median transport write/read about
+0.14–0.15/0.10 s. Warm request medians remain about36 ms. One process is not a
+single-file speed optimization: dispatch must avoid overhead without useful
+overlap. Small/unsupported plans need serial fallback.
+
+Separate instrumented memory controls (`m6a-process-quiet.json`) pass all nine
+clients/27 fresh and27 repeated opens. Maximum sampled client-tree RSS:
+inline310,161,408 bytes (~296 MiB), one process355,143,680 (~339 MiB), two
+processes524,091,392 (~500 MiB). Instrumented time medians were
+55.066/34.269/19.980 s, with substantial tree-sampling/GIL overhead. These are
+memory controls; clean timing omits that extra sampler but retains ordinary
+worker resource checks. RSS sums can double-count shared pages and25 ms sampling
+can miss short peaks. Worker kernel peak RSS is recorded separately where
+available. This is not total desktop memory.
+
+One large Native-MO diagnostic (`m6a-large-mo-memory.json`) passes the complete
+135,428,645-byte AsC output and retained5A/M3 digest, including both1943x1943
+blocks /7,550,498 coefficients. Instrumented first request72.899 s; sampled
+client-tree peak1,504,149,504 bytes (~1.40 GiB), worker kernel peak1,458,479,104.
+It reserves the full4 GiB allowance and runs alone. Reopening starts no second
+worker. This one diagnostic does not establish a fresh-parser speedup versus
+older82.102 s controls or general large-file scaling.
+
+The interfaces still use their old single-worker batch loops at this checkpoint.
+Next: shared bounded batch scheduling, frozen configuration/factory guards,
+deterministic result/export ordering, small/unsupported serial fallback,
+shutdown ownership and actual Store/API validation before enabling a default.
+No raw source, ORCA calculation, old8788 backend/jobs or compiled frontend changed.
+Checkpoint: `checkpoint/performance-m6a-20261101`; no push.
+
 ## Next milestones
 
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
@@ -873,8 +948,10 @@ the remaining lifetime/recovery work and measured memory/race checks.
 5. 5A implements versioned live calculation reuse, input validation, deduplicated
    requests and explicit ownership. 5B/5C still require bounded retained-job
    residency and session recovery; weak indexing alone does not bound open jobs.
-6. Isolated, memory-budgeted workers across independent files. Keep plugins
-   sharing mutable context sequential until dependencies/inputs are explicit.
+6. 6A validates opt-in isolated file processes, memory admission and controls.
+   6B must integrate scheduling into both interfaces with frozen plans,
+   small/unsupported serial fallback and actual batch/API/race controls. Keep
+   plugins sharing mutable context sequential until dependencies are explicit.
 7. Shared worker services for costly browser analysis/search/sort, virtualized
    rendering and retained/paused scene resources, guided by measured traces.
 8. Lazy specialist/plugin code and version-aware static asset caching.

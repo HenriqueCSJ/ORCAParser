@@ -302,6 +302,7 @@ def parse_orca_file(
     export_options: ExportOptions | None = None,
     progress_callback: Callable[[str, str], None] | None = None,
     result_cache: ResultCache | None = None,
+    process_runner=None,
 ) -> WorkbenchResult:
     """Parse one ORCA file through :class:`ORCAParser`.
 
@@ -336,17 +337,9 @@ def parse_orca_file(
                 report_progress("checking", "Checking output and companion files")
 
                 def build(inputs):
-                    report_progress("parsing", "Reading output and extracting calculation data")
-                    parsed = ORCAParser(file_path, plugin_options=copy.deepcopy(options))
-                    data = parsed.parse(source_inputs=inputs, section_plugins=plugins)
-                    parsed_warnings = tuple(collect_warnings(data))
-                    report_progress("summarizing", "Preparing calculation details")
-                    # Do not clear the parser's source list: a plugin may have
-                    # deliberately retained it as reported data. The temporary
-                    # parser simply goes out of scope after extraction.
-                    return CanonicalCalculation(data=data, warnings=parsed_warnings,
-                        summary=build_workbench_summary(data, file_path, warning_count=len(parsed_warnings)),
-                        provenance_text=build_provenance_text(data, warnings=parsed_warnings))
+                    if process_runner is not None and process_runner.supports(ORCAParser, plugins, families, options):
+                        return process_runner.extract(file_path, inputs, ORCAParser, plugins, families, options, report_progress)
+                    return extract_calculation(file_path, inputs, ORCAParser, plugins, options, report_progress)
 
                 canonical = result_cache.acquire(context, file_path, build, report_progress)
                 if Path.cwd() != context.working_directory:
@@ -410,6 +403,19 @@ def parse_orca_file(
         warnings=warnings,
         provenance_text=build_provenance_text(data, warnings=parsed_warnings),
     )
+
+
+def extract_calculation(file_path, inputs, parser_type, plugins, options, report_progress):
+    """One numerical owner for inline and isolated-process extraction."""
+    report_progress("parsing", "Reading output and extracting calculation data")
+    parsed = parser_type(file_path, plugin_options=copy.deepcopy(options))
+    data = parsed.parse(source_inputs=inputs, section_plugins=plugins)
+    parsed_warnings = tuple(collect_warnings(data))
+    report_progress("summarizing", "Preparing calculation details")
+    # Discard the temporary parser; do not clear source lists retained as data.
+    return CanonicalCalculation(data=data, warnings=parsed_warnings,
+        summary=build_workbench_summary(data, file_path, warning_count=len(parsed_warnings)),
+        provenance_text=build_provenance_text(data, warnings=parsed_warnings))
 
 
 def _write_outputs(

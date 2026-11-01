@@ -30,6 +30,8 @@ second home for chemistry knowledge.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
 import threading
@@ -136,6 +138,17 @@ class CalculationFamilyPlugin:
 _CALCULATION_FAMILY_PLUGINS: List[CalculationFamilyPlugin] = []
 _REGISTRY_LOCK = threading.RLock()
 _REGISTRY_REVISION = 0
+_FROZEN_FAMILIES = ContextVar("orca_calculation_family_plan", default=None)
+
+
+@contextmanager
+def calculation_family_plan(plugins):
+    """Use a captured family plan within one isolated extraction context."""
+    token = _FROZEN_FAMILIES.set(tuple(plugins))
+    try:
+        yield
+    finally:
+        _FROZEN_FAMILIES.reset(token)
 
 
 def _registration(function):
@@ -183,6 +196,9 @@ def register_calculation_family_plugin(
 
 def get_registered_calculation_family_plugins() -> tuple[CalculationFamilyPlugin, ...]:
     """Return registered family plugins in match / render order."""
+    captured = _FROZEN_FAMILIES.get()
+    if captured is not None:
+        return captured
     with _REGISTRY_LOCK:
         return tuple(_CALCULATION_FAMILY_PLUGINS)
 

@@ -200,6 +200,25 @@ class SourceInputs:
     def dependencies(self) -> tuple[InputRecord, ...]:
         return tuple(self._records.values())
 
+    def adopt_dependencies(self, records: tuple[InputRecord, ...], *, cacheable: bool) -> None:
+        """Merge a trusted worker's observations without replacing this primary.
+
+        The parent still revalidates every observation before publication. A
+        worker cannot replace the content identity that admitted its request.
+        """
+        primary = self._records[("primary", self.primary.path, "")]
+        if primary not in records:
+            self.changed = True
+            raise SourceChangedError("Worker output does not match the admitted source snapshot.")
+        for record in records:
+            key = (record.kind, record.path, record.pattern)
+            previous = self._records.get(key)
+            if previous is not None and previous != record:
+                self.changed = True
+                raise SourceChangedError("Input observations changed across the worker boundary.")
+            self._records[key] = record
+        self.cacheable &= cacheable
+
     def release_buffers(self) -> None:
         self._bytes.clear()
         self._text.clear()

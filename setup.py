@@ -27,6 +27,7 @@ FIELD_DEPS = [
 ]
 
 WORKBENCH_DEPS = [
+    "psutil>=5.9",
     "msgpack>=1.0",
     "fastapi>=0.100",
     "pydantic>=2,<3",
