@@ -62,6 +62,35 @@ def test_unlabelled_uhf_restart_is_the_only_implicit_alpha_beta_pair():
     assert all(channel["spin"] == "unassigned" for channel in unknown["channels"])
 
 
+def test_ao_occurrences_reappear_after_missing_pages_and_late_rows_are_padded():
+    first = page([0, 1], [(0, "O", "1s", [.1, -0.0]), (0, "O", "1s", [.2, .3]), (1, "H", "1s", [.4, .5])])
+    second = page([3, 4], [(1, "H", "1s", [.6, .7]), (0, "O", "1s", [.8, .9]), (2, "C", "2s", [.5, .6])])
+    second[-1] = "2C 2s ******** 0.600000"
+    third = page([5, 6], [(0, "O", "1s", [.15, .16]), (0, "O", "1s", [.17, .18])])
+    channel, = parse(first + second + third)["blocks"][0]["channels"]
+
+    assert channel["mo_indices"] == [0, 1, 3, 4, 5, 6]
+    assert channel["shape"] == [4, 6]
+    assert channel["status"] == "partial"
+    assert channel["coefficients"] == [
+        [.1, -0.0, .8, .9, .15, .16],
+        [.2, .3, None, None, .17, .18],
+        [.4, .5, .6, .7, None, None],
+        [None, None, None, .6, None, None],
+    ]
+    assert math.copysign(1, channel["coefficients"][0][1]) == -1
+    assert channel["missing_coefficient_count"] == 9
+    assert [(row["atom_index"], row["label"], row["occurrence"]) for row in channel["ao_rows"]] == [
+        (0, "1s", 0), (0, "1s", 1), (1, "1s", 0), (2, "2s", 0),
+    ]
+    assert channel["ao_rows"][-1]["source_line"] == 3 + len(first) + len(second)
+    assert [column["ao_row_count"] for column in channel["column_blocks"]] == [3, 3, 2]
+    assert [diagnostic["code"] for diagnostic in channel["diagnostics"]] == [
+        "repeated_ao_identity", "printed_overflow", "repeated_ao_identity",
+        "inconsistent_ao_rows", "inconsistent_ao_rows", "noncontiguous_mo_indices",
+    ]
+
+
 def test_rohf_shared_spatial_set_does_not_require_double_occupations():
     block = parse(page([0, 1], [(0, "N", "1s", [.5, .5]), (0, "N", "1pz", [-.5, .5])], occupations=[1, 0]),
                   "MOLECULAR ORBITALS (RHF, ROHF)")["blocks"][0]

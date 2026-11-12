@@ -226,48 +226,86 @@ def _parse_page(lines: list[str], cursor: int, stop: int, spin: str | None) -> t
             "diagnostics": diagnostics, "precision": precision}, cursor
 
 
-def _channel(pages: list[dict], channel_id: str) -> dict:
-    diagnostics = [item for page in pages for item in page["diagnostics"]]
-    identities: list[tuple] = []
-    by_identity = {}
-    for page in pages:
-        for row in page["rows"]:
-            if row["identity"] not in by_identity:
-                by_identity[row["identity"]] = len(identities)
-                identities.append(row["identity"])
-    ao_rows: list[dict | None] = [None] * len(identities)
-    indices = [index for page in pages for index in page["mo_indices"]]
-    coefficients = [[None] * len(indices) for _ in identities]
-    position = 0
-    first_order = [row["identity"] for row in pages[0]["rows"]]
-    for page in pages:
-        order = [row["identity"] for row in page["rows"]]
-        if order != first_order:
-            diagnostics.append(_diagnostic("inconsistent_ao_rows", "AO identities/order differ between printed column pages. Missing cells stay null; rows are aligned only by exact printed identity and occurrence.", page["source"]["line_start"]))
-        for row in page["rows"]:
-            index = by_identity[row["identity"]]
-            if ao_rows[index] is None:
-                ao_rows[index] = {"row": index, **{key: row[key] for key in ("atom_index", "symbol", "label", "printed_label", "source_line")},
-                                  "occurrence": row["identity"][-1]}
-            coefficients[index][position:position + len(page["mo_indices"])] = row["values"]
-        position += len(page["mo_indices"])
-    if indices and indices != list(range(indices[0], indices[-1] + 1)):
-        diagnostics.append(_diagnostic("noncontiguous_mo_indices", "Printed MO indices have gaps/repeats; unprinted columns are not invented.", pages[0]["source"]["line_start"]))
-    precision = {key: _new_precision() for key in ("coefficients", "energies_Eh", "occupations")}
-    for page in pages:
-        for key in precision:
-            for item in precision[key]:
-                precision[key][item].update(page["precision"][key][item])
-    unsupported = any(item["code"].startswith("unsupported_") for item in diagnostics)
-    missing = sum(value is None for row in coefficients for value in row)
-    return {"id": channel_id, "spin": "unassigned", "source": {"line_start": pages[0]["source"]["line_start"], "line_end": pages[-1]["source"]["line_end"]},
-            "mo_indices": indices, "energies_Eh": [value for page in pages for value in page["energies_Eh"]],
-            "occupations": [value for page in pages for value in page["occupations"]], "ao_rows": ao_rows,
-            "coefficients": coefficients, "shape": [len(ao_rows), len(indices)], "missing_coefficient_count": missing,
-            "column_blocks": [{"mo_indices": page["mo_indices"], "source": page["source"], "ao_row_count": len(page["rows"])} for page in pages],
-            "printed_precision": {key: _finish_precision(value) for key, value in precision.items()},
-            "status": "unsupported" if unsupported else "partial" if diagnostics or missing else "complete",
-            "diagnostics": diagnostics}
+class _ChannelBuilder:
+    """Transfer one page at a time into the channel's final AO rows."""
+
+    def __init__(self, channel_id: str):
+        self._id = channel_id
+        self._last_spin: str | None = None
+        self._indices: list[int] = []
+        self._energies: list[float | None] = []
+        self._occupations: list[float | None] = []
+        self._ao_rows: list[dict] = []
+        self._coefficients: list[list[float | None]] = []
+        self._by_identity: dict[tuple, int] = {}
+        self._first_order: list[tuple] = []
+        self._column_blocks: list[dict] = []
+        self._diagnostics: list[dict] = []
+        self._alignment_diagnostics: list[dict] = []
+        self._precision = {key: _new_precision() for key in ("coefficients", "energies_Eh", "occupations")}
+
+    def starts_new_channel(self, page: dict) -> bool:
+        spin = page["spin_label"]
+        return (spin is not None and spin != self._last_spin) or bool(
+            self._indices and page["mo_indices"] and page["mo_indices"][0] <= self._indices[-1]
+        )
+
+    def add_page(self, page: dict) -> None:
+        rows = page["rows"]
+        order = [row["identity"] for row in rows]
+        if not self._column_blocks:
+            self._first_order = order
+        elif order != self._first_order:
+            self._alignment_diagnostics.append(_diagnostic(
+                "inconsistent_ao_rows",
+                "AO identities/order differ between printed column pages. Missing cells stay null; rows are aligned only by exact printed identity and occurrence.",
+                page["source"]["line_start"],
+            ))
+
+        position = len(self._indices)
+        for row in rows:
+            identity = row["identity"]
+            index = self._by_identity.get(identity)
+            if index is None:
+                index = len(self._ao_rows)
+                self._by_identity[identity] = index
+                self._ao_rows.append({"row": index, **{key: row[key] for key in ("atom_index", "symbol", "label", "printed_label", "source_line")},
+                                      "occurrence": identity[-1]})
+                self._coefficients.append([])
+            values = self._coefficients[index]
+            if len(values) < position:
+                values.extend([None] * (position - len(values)))
+            values.extend(row["values"])
+
+        self._last_spin = page["spin_label"]
+        self._indices.extend(page["mo_indices"])
+        self._energies.extend(page["energies_Eh"])
+        self._occupations.extend(page["occupations"])
+        self._column_blocks.append({"mo_indices": page["mo_indices"], "source": page["source"], "ao_row_count": len(rows)})
+        self._diagnostics.extend(page["diagnostics"])
+        for key, precision in self._precision.items():
+            for item, values in precision.items():
+                values.update(page["precision"][key][item])
+
+    def finish(self) -> dict:
+        width = len(self._indices)
+        for row in self._coefficients:
+            if len(row) < width:
+                row.extend([None] * (width - len(row)))
+        missing = sum(row.count(None) for row in self._coefficients)
+        first_line = self._column_blocks[0]["source"]["line_start"]
+        last_line = self._column_blocks[-1]["source"]["line_end"]
+        diagnostics = self._diagnostics + self._alignment_diagnostics
+        if any(index != self._indices[0] + offset for offset, index in enumerate(self._indices)):
+            diagnostics.append(_diagnostic("noncontiguous_mo_indices", "Printed MO indices have gaps/repeats; unprinted columns are not invented.", first_line))
+        unsupported = any(item["code"].startswith("unsupported_") for item in diagnostics)
+        return {"id": self._id, "spin": "unassigned", "source": {"line_start": first_line, "line_end": last_line},
+                "mo_indices": self._indices, "energies_Eh": self._energies, "occupations": self._occupations,
+                "ao_rows": self._ao_rows, "coefficients": self._coefficients, "shape": [len(self._ao_rows), width],
+                "missing_coefficient_count": missing, "column_blocks": self._column_blocks,
+                "printed_precision": {key: _finish_precision(value) for key, value in self._precision.items()},
+                "status": "unsupported" if unsupported else "partial" if diagnostics or missing else "complete",
+                "diagnostics": diagnostics}
 
 
 def _parse_block(lines: list[str], start: int, stop: int, number: int, job_start: int = 0, reported: dict | None = None,
@@ -287,7 +325,10 @@ def _parse_block(lines: list[str], start: int, stop: int, number: int, job_start
     if re.search(r"\b(?:NATURAL|TRANSITION|CORRESPONDING|QUASI[- ]RESTRICTED)\b", upper):
         diagnostics.append(_diagnostic("unsupported_orbital_representation", "This header identifies transformed or state-specific orbitals; they are not reinterpreted as canonical SCF spin orbitals.", start + 1, raw=header))
     cursor, spin = start + 1, None
-    pages = []
+    block_id = f"mo-block-{number}"
+    channels = []
+    explicit = []
+    current = None
     ended_at_eof = False
     while cursor < stop:
         stripped = lines[cursor].strip()
@@ -296,12 +337,18 @@ def _parse_block(lines: list[str], start: int, stop: int, number: int, job_start
             spin = label
             cursor += 1
             continue
-        if not stripped or (_SEPARATOR.fullmatch(stripped) and not pages):
+        if not stripped or (_SEPARATOR.fullmatch(stripped) and current is None):
             cursor += 1
             continue
         if _INDEX_ROW.fullmatch(lines[cursor]):
             page, next_cursor = _parse_page(lines, cursor, stop, spin)
-            pages.append(page)
+            if current is None or current.starts_new_channel(page):
+                if current is not None:
+                    channels.append(current.finish())
+                current = _ChannelBuilder(f"{block_id}-channel-{len(channels) + 1}")
+                explicit.append(page["spin_label"])
+            current.add_page(page)
+            del page
             cursor = max(cursor + 1, next_cursor)
             continue
         if _COMPLEX.search(stripped):
@@ -312,21 +359,10 @@ def _parse_block(lines: list[str], start: int, stop: int, number: int, job_start
     if cursor >= stop and stop == len(lines):
         ended_at_eof = True
         diagnostics.append(_diagnostic("unterminated_mo_block", "The output ends inside/at the MO print block. Printed coefficients are retained, but completion is not established.", max(start + 1, stop)))
-    if not pages:
+    if current is None:
         diagnostics.append(_diagnostic("missing_mo_columns", "MO header was found without readable coefficient column pages.", start + 1))
-    groups: list[list[dict]] = []
-    for page in pages:
-        current = groups[-1] if groups else []
-        previous_indices = [index for part in current for index in part["mo_indices"]]
-        label_changed = bool(current and page["spin_label"] != current[-1]["spin_label"] and page["spin_label"] is not None)
-        restarted = bool(previous_indices and page["mo_indices"] and page["mo_indices"][0] <= previous_indices[-1])
-        if not groups or label_changed or restarted:
-            groups.append([page])
-        else:
-            groups[-1].append(page)
-    block_id = f"mo-block-{number}"
-    channels = [_channel(group, f"{block_id}-channel-{index + 1}") for index, group in enumerate(groups)]
-    explicit = [group[0]["spin_label"] for group in groups]
+    else:
+        channels.append(current.finish())
     spin_assignment = "unassigned"
     if channels and all(explicit):
         for channel, label in zip(channels, explicit):
@@ -366,7 +402,7 @@ def _parse_block(lines: list[str], start: int, stop: int, number: int, job_start
             "spin_layout": spin_layout,
             "spin_density_reconstruction": {"status": "requires_explicit_occupation_convention" if spin_layout in {"restricted_open_shell", "unknown"} else "not_evaluated",
                                             "note": "A shared spatial set is never duplicated into invented alpha/beta coefficients. Spin-density reconstruction requires an explicit occupation convention and independent numerical validation."},
-            "source": {"line_start": start + 1, "line_end": pages[-1]["source"]["line_end"] if pages else min(cursor + 1, stop), "job_start_line": job_start + 1},
+            "source": {"line_start": start + 1, "line_end": channels[-1]["source"]["line_end"] if channels else min(cursor + 1, stop), "job_start_line": job_start + 1},
             "status": status, "spin_assignment": spin_assignment, "channels": channels, "diagnostics": diagnostics,
             "completeness_scope": "printed coefficient matrix only; basis size, linear dependence, occupations, geometry and wavefunction completeness require separate association",
             "terminated_by_eof": ended_at_eof}

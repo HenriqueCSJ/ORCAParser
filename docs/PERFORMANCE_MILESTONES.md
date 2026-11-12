@@ -1312,8 +1312,61 @@ Evidence: `startup-specialists-quiet-*.json`,
 `startup-specialists-server-tests-final.txt` in the existing performance
 directory. Local checkpoint: `checkpoint/performance-specialist-startup-20261112`.
 
+## MO page assembly with bounded temporary rows
+
+The parser transfers each printed MO page into its channel as it arrives. It
+releases the page's temporary AO row dictionaries and coefficient lists before
+reading the next one. The final dense matrices, printed column metadata and
+first-seen AO metadata remain available. Rows are aligned by exact printed atom,
+symbol, label and occurrence. Gaps before, between or after observations remain
+null. Page diagnostics precede alignment diagnostics, and printed spin changes
+and orbital index restarts still delimit channels. The numeric token grammar is
+the existing parser's.
+
+The parser benchmark can sample the Windows process working-set high-water mark
+and endpoint RSS immediately after parsing, before complete-result serialization.
+This mode uses one fresh process per input sample. Measurements include the
+interpreter and the Workbench parsing service. Source size and modification time
+are checked, and each complete canonical digest is computed after timing.
+
+Fresh Windows Python processes compare `630e93c` with the streaming assembly.
+Three alternating pairs run the 135,428,645-byte AsC output. Two pairs each
+run the retained TDDFT and CASSCF controls. All 14 complete data digests match
+by source. AsC retains both complete 1,943 × 1,943 alpha and beta matrices,
+7,550,498 coefficients in total. Exports are disabled during measurement.
+
+| Real output | Parse time before / after | MO stage before / after | Peak working set before / after |
+| --- | --- | --- | --- |
+| AsC unrestricted | 73.22 / 75.11 s | 25.72 / 25.28 s | 1,392.52 / 654.66 MiB (53.0% lower) |
+| RDB TDDFT | 9.74 / 9.18 s | 3.04 / 2.53 s | 220.96 / 133.57 MiB (39.6% lower) |
+| Neutral HHol CASSCF | 14.09 / 14.06 s | 3.15 / 2.96 s | 246.24 / 141.09 MiB (42.7% lower) |
+
+The AsC complete parse median was 2.6% slower. The MO-stage medians fell across
+all three cases, with variation between samples. AsC endpoint working set was
+1,351.76 / 621.26 MiB with the result still in memory. Host load and file caches
+are uncontrolled. These measurements cover a fresh single-file process and
+its parser service. Workbench session, process-tree and archive memory have
+separate controls.
+
+Private evidence: `mo-stream-comparison.json`, `mo-stream-paired.py` and the
+per-process reports under the existing performance directory. All 500 exact
+synthetic comparisons with the old assembly pass. They cover repeated and
+reordered AO rows, invalid or missing tokens, spin switches and index restarts.
+The tracked regression checks the first observation, missing cells, signed zero
+and diagnostic order when an AO occurrence disappears and returns later.
+
+Three real service parses overlap at their first MO page, including two opens
+of the same TDDFT source. Every full payload matches the corresponding serial
+digest (`mo-stream-real-race.json`). The focused parser, wavefunction and
+Workbench regression suite finished with 576 passed and one existing Windows
+link-privilege skip (`mo-stream-regressions.txt`). Local checkpoint:
+`checkpoint/performance-mo-stream-20261112`.
+
 ## Next milestones
 
+3. MO page assembly reduces large-file temporary memory. The AsC complete
+   time remains near 75 s. Its warning collection scans the dense numeric
+   payload, and merits a separate timed change.
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
    are verified for correctness and transfer behavior. The production
    disclosure replay verifies the CASSCF paths above against `06f2ebd`.

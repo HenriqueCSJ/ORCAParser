@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import statistics
 import sys
-from time import perf_counter
+from time import perf_counter, process_time
 from unittest.mock import patch
 
 
@@ -23,9 +23,18 @@ def main():
     cli.add_argument("--inputs-file", type=Path, required=True)
     cli.add_argument("--out", type=Path, required=True)
     cli.add_argument("--repeats", type=int, default=3)
+    cli.add_argument("--peak-working-set", action="store_true",
+                     help="Record Windows process high-water memory before digest verification (one fresh file/sample).")
     args = cli.parse_args()
     if args.repeats < 1:
         cli.error("At least one sample is required.")
+    inputs = json.loads(args.inputs_file.read_text(encoding="utf-8"))
+    memory_process = None
+    if args.peak_working_set:
+        if sys.platform != "win32" or len(inputs) != 1 or args.repeats != 1:
+            cli.error("A working-set high-water reading needs one input and one repeat in a Windows process.")
+        import psutil
+        memory_process = psutil.Process()
     sys.path.insert(0, str(args.source_root.resolve()))
     from orca_workbench import service
     from orca_parser import ORCAParser
@@ -33,7 +42,7 @@ def main():
 
     report = {"source_root": str(args.source_root.resolve()), "python": sys.version.split()[0],
               "method": "fresh instances, lightweight inclusive stage timers, no exports, OS cache uncontrolled", "results": []}
-    for name in json.loads(args.inputs_file.read_text(encoding="utf-8")):
+    for name in inputs:
         path = Path(name)
         row = {"path": str(path), "bytes": path.stat().st_size, "samples": []}
         expected = None
@@ -60,8 +69,14 @@ def main():
                         stack.enter_context(patch.object(cls, "parse", timed(cls.parse, "plugin:" + plugin.key)))
                         seen.add(cls)
                 start = perf_counter()
+                cpu_start = process_time()
                 result = service.parse_orca_file(path, export_options=None)
                 elapsed = perf_counter() - start
+                cpu_seconds = process_time() - cpu_start
+            sample = {"seconds": elapsed, "cpu_seconds": cpu_seconds, "stages_seconds": times}
+            if memory_process is not None:
+                memory = memory_process.memory_info()
+                sample.update(peak_working_set_bytes=memory.peak_wset, working_set_after_parse_bytes=memory.rss)
             after = path.stat()
             if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                 raise RuntimeError("Input changed during benchmark")
@@ -84,7 +99,7 @@ def main():
             if expected is not None and fingerprint != expected:
                 raise AssertionError("Unstable canonical parser data")
             expected = fingerprint
-            row["samples"].append({"seconds": elapsed, "stages_seconds": times})
+            row["samples"].append(sample)
             result.parser.release_source_lines()
             del canonical, result
             print(json.dumps({"file": path.name, "sample": repeat + 1, "seconds": round(elapsed, 3),
