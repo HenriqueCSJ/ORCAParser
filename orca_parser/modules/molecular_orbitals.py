@@ -25,6 +25,7 @@ _AO = re.compile(r"^\s*(?P<atom>\d+)\s*(?P<symbol>[A-Z][a-z]?)\s+(?P<label>\S+)(
 _REAL = r"[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][+-]?\d+)?"
 _TOKEN = re.compile(_REAL + r"|\*+")
 _SPACED_ROW = re.compile(r"\s*(?:" + _REAL + r"|\*+)(?:\s+(?:" + _REAL + r"|\*+))*\s*")
+_ASCII_NONZERO_DIGIT = re.compile(r"[1-9]")
 _SEPARATOR = re.compile(r"^[\s*=_-]+$")
 _SPIN = re.compile(r"^(?:(?:SPIN[ -]*)?(UP|DOWN|ALPHA|BETA)(?:[ -]*SPIN)?(?:\s+ORBITALS?)?|SPIN\s+(ALPHA|BETA))(?:\s*:)?$", re.IGNORECASE)
 _LABEL = re.compile(r"^\d+[spdfghiklmno](?:[a-zA-Z0-9+_()\-]*)$")
@@ -48,13 +49,6 @@ def _diagnostic(code: str, message: str, line: int, *, severity: str = "error", 
 
 def _new_precision() -> dict[str, set]:
     return {"decimal_places": set(), "notation": set(), "exponents": set()}
-
-
-def _record_precision(precision: dict[str, set], token: str) -> None:
-    mantissa, separator, exponent = token.lower().replace("d", "e").partition("e")
-    precision["decimal_places"].add(len(mantissa.partition(".")[2]))
-    precision["notation"].add("scientific" if separator else "fixed")
-    precision["exponents"].add(int(exponent) if separator else 0)
 
 
 def _finish_precision(precision: dict[str, set]) -> dict[str, Any]:
@@ -110,19 +104,28 @@ def _numeric_values(text: str, expected: int, line: int, quantity: str, precisio
                                        line, raw=text))
         return [None] * expected
     values = []
+    decimal_places = precision["decimal_places"]
+    notation = precision["notation"]
+    exponents = precision["exponents"]
     for token in tokens:
         if "*" in token:
             values.append(None)
             diagnostics.append(_diagnostic("printed_overflow", f"{quantity} contains an overflow/unavailable marker.", line, raw=text))
             continue
-        value = float(token.replace("D", "E").replace("d", "e"))
-        underflow = value == 0 and any(character in "123456789" for character in token.lower().replace("d", "e").partition("e")[0])
+        normalized = token.lower().replace("d", "e")
+        value = float(normalized)
+        mantissa, separator, exponent = normalized.partition("e")
+        # Exponent digits do not distinguish printed zero from underflow.
+        underflow = value == 0 and _ASCII_NONZERO_DIGIT.search(mantissa) is not None
         if not math.isfinite(value) or underflow:
             values.append(None)
             diagnostics.append(_diagnostic("unrepresentable_value" if underflow else "nonfinite_value", f"{quantity} contains a value outside finite float64 representation.", line, raw=text))
         else:
             values.append(value)
-            _record_precision(precision, token)
+            point = mantissa.find(".")
+            decimal_places.add(len(mantissa) - point - 1 if point >= 0 else 0)
+            notation.add("scientific" if separator else "fixed")
+            exponents.add(int(exponent) if separator else 0)
     if len(values) == expected:
         return values
     diagnostics.append(_diagnostic("numeric_column_count", f"{quantity} row has {len(values)} values for {expected} printed MO columns. Missing entries remain null.", line, raw=text))

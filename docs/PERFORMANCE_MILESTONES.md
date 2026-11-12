@@ -1458,12 +1458,63 @@ available, all 50 process and batch tests passed again with the ordinary
 defaults (`ao-dispatch-worker-default-recheck.txt`). Production admission is
 unchanged. Local checkpoint: `checkpoint/performance-ao-dispatch-20261112`.
 
+## MO coefficient conversion and precision
+
+Each validated numeric token is normalized once for float conversion. The
+same mantissa and exponent then supply the underflow check and printed
+precision. The underflow test uses the existing ASCII `[1-9]` rule on the
+mantissa, and signed zero, exponent notation, decimal counts, diagnostics and
+fixed-width alignment retain their previous semantics. Precision records only
+accepted tokens. The positional and whitespace grammars are the existing
+parser's.
+
+The tracked regression mixes Unicode digits, literal signed zero, scientific
+and fixed underflow, overflow markers and an exponent outside float64 range.
+A deterministic comparison against `48268c8` checks 12,039 numeric rows with
+exact IEEE-754 bits, precision, diagnostics and row alignment. It includes
+malformed, missing and touching coefficients.
+
+An isolated timing control replays the same first 24,000 actual AsC coefficient
+rows through both loops in one process. Six alternating pairs time conversion,
+precision and diagnostics after source capture. The medians are 158.89 / 126.01
+ms, 20.7% lower. Every pair retains matching precision and diagnostics and
+favors the shared normalization path (`mo-token-real-rows.json`).
+
+The full-service comparison runs three alternating fresh-process pairs on
+AsC and two pairs each on TDDFT, CASSCF and STEOM from D:. All 18 runs retain
+complete canonical data, warning order, provenance and summary. Both AsC
+spin matrices remain complete at 1,943 × 1,943.
+
+| Output | Complete service median before / after | MO stage median before / after |
+| --- | --- | --- |
+| AsC unrestricted | 48.44 / 42.36 s | 14.75 / 13.00 s (11.9% lower) |
+| RDB TDDFT | 8.04 / 8.10 s | 2.457 / 2.218 s |
+| Neutral HHol CASSCF | 13.43 / 12.66 s | 3.113 / 2.403 s |
+| F3CNO STEOM | 1.40 / 1.32 s | 0.317 / 0.293 s |
+
+AsC wall samples are 44.97 / 54.07 / 48.44 s before and 42.36 / 42.23 /
+62.08 s after. One complete AsC run is slower with the change. AsC peak
+working-set medians are 654.51 and 654.64 MiB. Host load, CPU frequency and
+file caches remain uncontrolled. The isolated row comparison quantifies the
+conversion gain independently of the full-service variation.
+
+Private evidence in the existing performance directory includes
+`mo-token-comparison.json`, `mo-token-real-rows.json`,
+`mo-token-differential.json` and the individual per-process samples.
+
+Three real parses overlap at their first coefficient conversion, with two
+opens of the same TDDFT source. The serial and concurrent complete data and
+supporting digests match (`mo-token-real-race.json`). The focused parser,
+wavefunction and Workbench suite passes 592 tests under ordinary defaults,
+with the existing Windows symbolic-link privilege skip (`mo-token-regressions.txt`).
+Local checkpoint: `checkpoint/performance-mo-token-20261112`.
+
 ## Next milestones
 
 3. MO page assembly reduces large-file temporary memory. The shared collector
    reduces post-parse warning work over dense numeric payloads. Additional
-   CPU work remains inside numeric-token handling and other large-file parser
-   scans after removing redundant MO row classification.
+   CPU work remains in large-file parser scans. Wavefunction section discovery
+   and repeated header/state passes are candidates for a shared lexical index.
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
    are verified for correctness and transfer behavior. The production
    disclosure replay verifies the CASSCF paths above against `06f2ebd`.

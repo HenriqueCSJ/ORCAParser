@@ -36,6 +36,23 @@ def test_zero_with_extreme_exponents_is_printed_zero_while_nonzero_underflow_is_
     assert _finish_precision(precision)["decimal_places"] == [1, 2]
 
 
+def test_shared_numeric_text_preserves_legacy_underflow_and_precision():
+    fixed_underflow = "-0." + "0" * 350 + "1"
+    text = f"-１.００D-９９９ 1.00E-999 １.1d-999 +0.000D+999 -0.0e-999 .１２D+1 1D+1234 ******** {fixed_underflow} １２.００"
+    precision, diagnostics = _new_precision(), []
+    values = _numeric_values(text, 10, 8, "coefficients", precision, diagnostics)
+    assert values == [-0.0, None, None, 0.0, -0.0, 1.2, None, None, None, 12.0]
+    assert [math.copysign(1.0, values[index]) for index in (0, 3, 4)] == [-1.0, 1.0, -1.0]
+    assert [item["code"] for item in diagnostics] == [
+        "unrepresentable_value", "unrepresentable_value", "nonfinite_value", "printed_overflow", "unrepresentable_value",
+    ]
+    assert all(item["raw_line"] == text for item in diagnostics)
+    assert _finish_precision(precision) == {
+        "decimal_places": [1, 2, 3], "notation": ["fixed", "scientific"], "exponent_range": [-999, 999],
+        "source": "printed tokens; no recovery of discarded digits",
+    }
+
+
 def test_wide_row_with_missing_middle_value_uses_original_printed_positions():
     text = f"{1.:10.6f}" + " " * 10 + f"{-.25:10.6f}"
     precision, diagnostics = _new_precision(), []
