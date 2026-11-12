@@ -1186,15 +1186,70 @@ Full regression: 856 passed and two existing skips (missing Raman samples and
 Windows symbolic-link privileges), in 654.33 s (`m9-eom-full-release.txt`).
 Local checkpoint: `checkpoint/performance-eom-scan-20261112`.
 
+## CASSCF panels on first open
+
+States mounts the NEVPT2 comparison, additional parsed-state tables and method
+audit on their first native disclosure toggle. Closing and reopening retains
+the mounted controls within the calculation. A new job or result revision
+mounts its own workspace. The shared audit drawer enables deferral by opt-in.
+The audit builds its view models when opened and serializes each JSON export on
+click. The Active Space tab and the audit reuse the active-orbital model for the
+same immutable snapshot. The availability count checks corrected energies in
+the shared states model and leaves construction of comparisons to consumers.
+
+The real-payload browser benchmark supports an external Vite production build
+with `--dist`. It adds independent States-to-Spectra, first-audit and
+first-NEVPT2 scenarios with `--casscf-deferred true`. A separate correctness
+mode checks collapsed DOM and retained selections, then compares audit downloads
+by size and SHA-256. The retained HHol CASSCF, RDB TDDFT and F3CNO frequency
+fixtures supply pre-serialized API responses from real D: results.
+
+The four quiet blocks use `06f2ebd` and the candidate production builds in
+before/after/after/before order, with the fixture order reversed in round two.
+All 120 isolated contexts passed, ten per scenario per build. Catalog and
+scientific requests matched on revision, keys, fields and response byte counts.
+The click-to-ready measurements include two browser animation frames. They
+cover the replayed client interactions. Startup, real network and backend
+latency are outside this measurement.
+
+| CASSCF path | Median before / after |
+| --- | --- |
+| States alone | 137.45 / 120.80 ms (12.1% lower) |
+| States then Spectra, sum per trial | 258.15 / 236.50 ms (8.4% lower) |
+| First audit opening after States | 28.30 / 28.30 ms |
+| States then audit, sum per trial | 166.40 / 156.80 ms |
+| First NEVPT2 comparison opening after States | 14.30 / 28.25 ms |
+| States then NEVPT2 comparison, sum per trial | 162.20 / 151.20 ms |
+
+For States alone the CDP main-thread task median was 78.64 / 56.46 ms, the
+ready-endpoint node count was 5,894 / 3,035 and JS heap was 9.60 / 8.46 MiB.
+Heap samples are endpoints with uncontrolled garbage collection. First NEVPT2
+opening takes on the work deferred from States. TDDFT Spectra was 106.45 /
+110.05 ms, frequency Spectra 71.20 / 70.45 ms and Vibrations 62.50 / 62.00 ms.
+These controls retain the small fluctuations on unaffected paths. The initial
+production script remains about 2.07 MB. The existing chunk-size warning recurs.
+
+TypeScript and production build passed. All 27 model and 20 browser suites
+passed. The three real fixtures reproduced 27 shared-model fingerprints and 78
+scoped dependency checks. The real CASSCF correctness replay passed on both
+builds, including all three panel disclosures and exact exports (9,575 and
+30,022 bytes). The first added table check matched both comboboxes in the panel.
+The corrected locator targets the table selector, and the passing runs verify
+close/reopen retention. The scientist workflow additionally queues a native
+toggle during a job switch and compares the exports across A/B/A.
+
+Private evidence in the existing performance directory: `casscf-production-quiet-*.json`,
+`casscf-production-quiet-comparison.json`, `casscf-production-verified-{before,after}.json`,
+`casscf-production-{models,ui,audit-race}.txt` and isolated production builds.
+Local checkpoint: `checkpoint/performance-casscf-disclosure-20261112`.
+
 ## Next milestones
 
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
-   are verified for correctness and transfer behavior. CASSCF interaction speed
-   remains unresolved, including a slower state-to-Spectra sequence. Preserve
-   all controls and profile production rendering before further UI speed claims.
-   The CASSCF States view currently prepares the closed NEVPT2 comparison and
-   method audit. Measure first render, audit opening and States-to-Spectra with
-   real payloads and private production builds before evaluating deferred work.
+   are verified for correctness and transfer behavior. The production
+   disclosure replay verifies the CASSCF paths above against `06f2ebd`.
+   Broader CASSCF outputs, render scaling and initial Workbench startup remain
+   candidates for separate controls.
    4B1/4B2 supply the server protocol/catalog activation ownership; 4A shares
    derived models and defers audit work. This is not completion of the speed goal.
 5. 5A implements versioned live calculation reuse, input validation, deduplicated

@@ -20,23 +20,44 @@ import {
 export function ModuleAuditDrawer({
   title,
   summary,
+  defer = false,
   children
 }: {
   title: string;
   summary: string;
+  defer?: boolean;
   children: ReactNode;
 }) {
   return (
-    <details className="module-audit-details">
+    <DeferredDetails className="module-audit-details" defer={defer} summary={
       <summary className="module-audit-summary" title={summary}>
         <span>
           <strong>{title}</strong>
         </span>
         <em>open</em>
       </summary>
+    }>
       <div className="module-audit-stack">
         {children}
       </div>
+    </DeferredDetails>
+  );
+}
+
+export function DeferredDetails({ className, summary, open = false, defer = true, children }: {
+  className: string;
+  summary: ReactNode;
+  open?: boolean;
+  defer?: boolean;
+  children: ReactNode;
+}) {
+  const [hasOpened, setHasOpened] = useState(open);
+  return (
+    <details className={className} open={open} onToggle={defer && !hasOpened ? event => {
+      if (event.target === event.currentTarget && event.currentTarget.open) setHasOpened(true);
+    } : undefined}>
+      {summary}
+      {(!defer || open || hasOpened) && children}
     </details>
   );
 }

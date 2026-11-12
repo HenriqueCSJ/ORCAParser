@@ -81,6 +81,8 @@ async function fixture(browser, url) {
   const errors = [];
   page.on("pageerror", error => errors.push(String(error)));
   const data = scientificFixture();
+  const secondProperties = { ...data.properties, casscf: { ...data.properties.casscf,
+    summary: { ...data.properties.casscf.summary, active_electrons: 4, active_orbitals: 5 } } };
   const job = { id: "science", batch_id: "fixture", name: "scientist.out", path: "/fixture/scientist.out", status: "parsed", warnings: [], output_paths: [] };
   const jobs = [job, { ...job, id: "science2", name: "second-calculation.out", path: "/fixture/second-calculation.out" }];
   const batch = { id: "fixture", status: "finished", jobs };
@@ -91,7 +93,10 @@ async function fixture(browser, url) {
     else if (pathname === "/api/plugin-options") body = { options: Array.from({ length: 16 }, (_, index) => ({ dest: `synthetic_${index + 1}`, flags: [`--synthetic-option-${index + 1}`], default: "", help: "Synthetic UI regression input" })) };
     else if (pathname === "/api/sample-files") body = { files: jobs.map(row => ({ ...row, parent: "/fixture" })) };
     else if (pathname === "/api/batches" || pathname === "/api/batches/fixture") body = batch;
-    else if (/^\/api\/jobs\/science2?\/properties$/.test(pathname)) body = { property_keys: Object.keys(data.properties), properties: data.properties };
+    else if (/^\/api\/jobs\/science2?\/properties$/.test(pathname)) {
+      const properties = pathname.includes("/science2/") ? secondProperties : data.properties;
+      body = { property_keys: Object.keys(properties), properties };
+    }
     else if (/^\/api\/jobs\/science2?\/provenance$/.test(pathname)) body = { text: "Synthetic fixture; no calculation", warnings: [] };
     else if (/^\/api\/jobs\/science2?\/snapshots$/.test(pathname)) body = { snapshots: {} };
     else if (/^\/api\/jobs\/science2?\/wavefunctions$/.test(pathname)) body = { job_id: pathname.split("/")[3], sources: [], diagnostics: ["Synthetic fixture has no wavefunction data."] };
@@ -188,6 +193,37 @@ async function testCasscf(page) {
   assert.equal(await page.getByLabel("QDPT g tensor", { exact: true }).count(), 0, "An empty variant must not borrow the first variant's tensor");
 }
 
+async function testCasscfAuditOwnership(page) {
+  const drawer = page.locator(".multireference-workspace .module-audit-details");
+  const gate = drawer.locator(".casscf-gate-panel");
+  const openAndExport = async casLabel => {
+    await page.locator(".casscf-workspace-context").filter({ hasText: casLabel }).waitFor();
+    assert.equal(await gate.count(), 0, "The newly selected calculation starts with its audit unmounted");
+    await drawer.evaluate(element => { element.open = true; });
+    await gate.waitFor();
+    const { bytes } = await downloadBytes(page, () => drawer.getByRole("button", { name: "Export CASSCF protocol", exact: true }).click());
+    assert.equal(JSON.parse(bytes.toString("utf8")).activeSpace.casLabel, casLabel);
+    return bytes;
+  };
+
+  // Queue the native toggle for A, then select B in the same browser task.
+  await drawer.evaluate(element => {
+    const next = [...document.querySelectorAll(".job-row")].find(row => row.textContent.includes("second-calculation.out"));
+    if (!next) throw new Error("Second fixture job was not available");
+    element.open = true;
+    next.click();
+  });
+  const second = await openAndExport("CAS(4, 5)");
+  await page.locator(".job-row").filter({ hasText: "scientist.out" }).click();
+  const first = await openAndExport("CAS(2, 2)");
+  assert.notDeepEqual(second, first);
+  await page.locator(".job-row").filter({ hasText: "second-calculation.out" }).click();
+  assert.deepEqual(await openAndExport("CAS(4, 5)"), second);
+  await page.locator(".job-row").filter({ hasText: "scientist.out" }).click();
+  assert.deepEqual(await openAndExport("CAS(2, 2)"), first, "Returning to the first job must reproduce its original export bytes");
+  console.log("PASS: queued CASSCF audit toggle and job switch preserve A/B/A export ownership.");
+}
+
 async function testEpr(page) {
   await page.getByRole("button", { name: "EPR", exact: true }).click();
   const limit = page.getByLabel("Hyperfine nuclei shown", { exact: true });
@@ -262,6 +298,7 @@ async function main() {
     await testExcitedAndTables(test.page, test.data);
     await testLocalExports(test.page);
     await testCasscf(test.page);
+    await testCasscfAuditOwnership(test.page);
     await testEpr(test.page);
     await testPopulationToolbarBounds(test.page);
     await testDensityAndResponsive(test.page);

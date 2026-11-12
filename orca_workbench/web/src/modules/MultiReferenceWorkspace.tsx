@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { isWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
 import type { PropertiesResponse } from "../api";
 import { DomainWorkspace } from "./DataWorkspaces";
-import { DomainEmpty, ModuleAuditDrawer, TablePreview } from "./ModulePanels";
+import { DeferredDetails, DomainEmpty, ModuleAuditDrawer, TablePreview } from "./ModulePanels";
 import { PlotExportMenu } from "./PlotExportMenu";
 import { CasscfAveragingPanel, CasscfPopulationInspector, CasscfStatesInspector } from "./CasscfScientistPanels";
 import { buildCasscfScientificStates, casscfAveragingRows, casscfConvergenceLabel, casscfRootIdentity, casscfScalarRows, casscfTable } from "./casscfWorkflowModel";
@@ -43,19 +43,8 @@ export function MultiReferenceWorkspace({
   properties: PropertiesResponse | null;
   visibleKeys: string[];
 }) {
-  const stateTables = tables.filter((table) => isMultiReferenceTable(table) && isExcitedStateTable(table));
+  const stateTables = useMemo(() => tables.filter((table) => isMultiReferenceTable(table) && isExcitedStateTable(table)), [tables]);
   const casscf = getCasscfAnalysisObject(properties);
-  const activeOrbitals = useMemo(() => buildCasscfActiveOrbitals(casscf), [casscf]);
-  const interpretationGate = casscf ? buildCasscfInterpretationGate(casscf, activeOrbitals, stateTables) : null;
-  const claimRouteRows = useMemo(
-    () => casscf && interpretationGate ? buildCasscfClaimRouteRows(casscf, activeOrbitals, stateTables, interpretationGate) : [],
-    [activeOrbitals, casscf, interpretationGate, stateTables]
-  );
-  const protocolRows = useMemo(() => casscf && interpretationGate ? buildCasscfProtocolRows(casscf, activeOrbitals, stateTables, interpretationGate) : [], [activeOrbitals, casscf, interpretationGate, stateTables]);
-  const protocolManifest = useMemo(
-    () => casscf && interpretationGate ? buildCasscfReportProtocolManifest(casscf, activeOrbitals, stateTables, interpretationGate, protocolRows, claimRouteRows) : null,
-    [activeOrbitals, casscf, claimRouteRows, interpretationGate, protocolRows, stateTables]
-  );
   const [activeId, setActiveId] = useState("");
   const [task, setTask] = useState("states");
   const activeTable = stateTables.find((table) => table.id === activeId) ?? stateTables[0] ?? null;
@@ -64,6 +53,7 @@ export function MultiReferenceWorkspace({
     { id: "convergence", label: "Convergence" }, { id: "populations", label: "Populations" },
     ...(hasSpinOrbit ? [{ id: "spin", label: "Spin-orbit" }] : [])];
   const activeTask = tasks.some((item) => item.id === task) ? task : "states";
+  const activeOrbitals = useMemo(() => activeTask === "active" && casscf ? buildCasscfActiveOrbitals(casscf) : [], [activeTask, casscf]);
 
   useEffect(() => {
     if (stateTables.length && !stateTables.some((table) => table.id === activeId)) {
@@ -102,7 +92,9 @@ export function MultiReferenceWorkspace({
         <section role="tabpanel" id={`casscf-task-${activeTask}`} aria-labelledby={`casscf-tab-${activeTask}`}>
           {activeTask === "states" && <>
             <CasscfStatesInspector casscf={casscf} />
-            <details className="scientific-context"><summary>Compare CASSCF and NEVPT2 excitation energies</summary><CasscfNevpt2Panel casscf={casscf} /></details>
+            <DeferredDetails className="scientific-context" summary={<summary>Compare CASSCF and NEVPT2 excitation energies</summary>}>
+              <CasscfNevpt2Panel casscf={casscf} />
+            </DeferredDetails>
           </>}
           {activeTask === "active" && <>
             <CasscfActiveSpacePanel casscf={casscf} activeOrbitals={activeOrbitals} />
@@ -130,34 +122,54 @@ export function MultiReferenceWorkspace({
         </section>
       </>}
       {activeTask === "states" && activeTable && (
-        <details className="scientific-context" open={!casscf}>
-          <summary>Additional parsed state tables · {stateTables.length}</summary>
-          <div className="canvas-toolbar">
-            <div>
-              <p className="eyebrow">CASSCF / NEVPT2 state ladder</p>
-              <h3>{activeTable.title}</h3>
-            </div>
-            <select value={activeTable.id} title={activeTable.title} onChange={(event) => setActiveId(event.target.value)}>
-              {stateTables.map((table) => <option key={table.id} value={table.id}>{compactTableTitle(table.title)}</option>)}
-            </select>
-          </div>
-          <TablePreview table={activeTable} maxRows={10} />
-        </details>
+        <DeferredDetails className="scientific-context" open={!casscf} summary={<summary>Additional parsed state tables · {stateTables.length}</summary>}>
+          <CasscfParsedStateTables tables={stateTables} activeTable={activeTable} onSelect={setActiveId} />
+        </DeferredDetails>
       )}
       <ModuleAuditDrawer
         title="CASSCF/NEVPT2 method notes and exports"
         summary="Method qualifications, supporting data, and export settings."
+        defer
       >
-        {interpretationGate && <CasscfInterpretationGatePanel gate={interpretationGate} />}
-        {casscf && interpretationGate && protocolManifest && (
-          <>
-            <CasscfClaimRouteMatrixPanel rows={claimRouteRows} manifest={protocolManifest.claimRouteMatrix} />
-            <CasscfReportProtocolPanel rows={protocolRows} manifest={protocolManifest} />
-          </>
-        )}
+        {casscf && <CasscfAuditPanels casscf={casscf} stateTables={stateTables} />}
       </ModuleAuditDrawer>
     </div>
   );
+}
+
+function CasscfParsedStateTables({ tables, activeTable, onSelect }: {
+  tables: TableDataset[];
+  activeTable: TableDataset;
+  onSelect: (id: string) => void;
+}) {
+  return <>
+    <div className="canvas-toolbar">
+      <div>
+        <p className="eyebrow">CASSCF / NEVPT2 state ladder</p>
+        <h3>{activeTable.title}</h3>
+      </div>
+      <select value={activeTable.id} title={activeTable.title} onChange={(event) => onSelect(event.target.value)}>
+        {tables.map((table) => <option key={table.id} value={table.id}>{compactTableTitle(table.title)}</option>)}
+      </select>
+    </div>
+    <TablePreview table={activeTable} maxRows={10} />
+  </>;
+}
+
+function CasscfAuditPanels({ casscf, stateTables }: { casscf: Record<string, unknown>; stateTables: TableDataset[] }) {
+  const { gate, claimRows, protocolRows, manifest } = useMemo(() => {
+    const orbitals = buildCasscfActiveOrbitals(casscf);
+    const gate = buildCasscfInterpretationGate(casscf, orbitals, stateTables);
+    const claimRows = buildCasscfClaimRouteRows(casscf, orbitals, stateTables, gate);
+    const protocolRows = buildCasscfProtocolRows(casscf, orbitals, stateTables, gate);
+    const manifest = buildCasscfReportProtocolManifest(casscf, orbitals, stateTables, gate, protocolRows, claimRows);
+    return { gate, claimRows, protocolRows, manifest };
+  }, [casscf, stateTables]);
+  return <>
+    <CasscfInterpretationGatePanel gate={gate} />
+    <CasscfClaimRouteMatrixPanel rows={claimRows} manifest={manifest.claimRouteMatrix} />
+    <CasscfReportProtocolPanel rows={protocolRows} manifest={manifest} />
+  </>;
 }
 
 function CasscfInterpretationGatePanel({ gate }: { gate: CasscfInterpretationGate }) {
@@ -213,7 +225,6 @@ function CasscfClaimRouteMatrixPanel({
   rows: CasscfClaimRouteRow[];
   manifest: CasscfClaimRouteMatrixManifest;
 }) {
-  const manifestText = JSON.stringify(manifest, null, 2);
   return (
     <section className="casscf-route-panel" aria-label="CASSCF claim-route matrix">
       <div className="panel-headline">
@@ -223,7 +234,7 @@ function CasscfClaimRouteMatrixPanel({
         </div>
         <button
           type="button"
-          onClick={() => downloadFile("orca-casscf-claim-route-matrix.json", "application/json", manifestText)}
+          onClick={() => downloadFile("orca-casscf-claim-route-matrix.json", "application/json", JSON.stringify(manifest, null, 2))}
         >
           Export CASSCF claim routes
         </button>
@@ -254,7 +265,6 @@ function CasscfReportProtocolPanel({
   rows: CasscfProtocolRow[];
   manifest: CasscfReportProtocolManifest;
 }) {
-  const manifestText = JSON.stringify(manifest, null, 2);
   return (
     <section className={`casscf-protocol-panel ${manifest.interpretationGate.evidence.some((row) => row.tone === "warn") ? "warn" : "good"}`} aria-label="CASSCF report protocol">
       <div className="panel-headline">
@@ -264,7 +274,7 @@ function CasscfReportProtocolPanel({
         </div>
         <button
           type="button"
-          onClick={() => downloadFile("orca-casscf-report-protocol.json", "application/json", manifestText)}
+          onClick={() => downloadFile("orca-casscf-report-protocol.json", "application/json", JSON.stringify(manifest, null, 2))}
         >
           Export CASSCF protocol
         </button>
@@ -1923,10 +1933,12 @@ function getDominantConfiguration(row: Record<string, unknown>) {
   return getRecord(configs[0]);
 }
 
-function buildCasscfActiveOrbitals(casscf: Record<string, unknown> | null): CasscfActiveOrbital[] {
-  if (!casscf) {
-    return [];
-  }
+const activeOrbitalSnapshot = memoizeSnapshot(buildCasscfActiveOrbitalsUncached);
+function buildCasscfActiveOrbitals(casscf: Record<string, unknown>): CasscfActiveOrbital[] {
+  return isWorkbenchSnapshot(casscf) ? activeOrbitalSnapshot(casscf) : buildCasscfActiveOrbitalsUncached(casscf);
+}
+
+function buildCasscfActiveOrbitalsUncached(casscf: Record<string, unknown>): CasscfActiveOrbital[] {
   const summary = getRecord(casscf.summary);
   const activeRange = getRecord(summary.active_orbital_range);
   const rangeFirst = toNumber(activeRange.first_index);
@@ -2037,13 +2049,15 @@ export function countCasscfWorkbenchPanels(properties: PropertiesResponse | null
     return 0;
   }
   let count = 0;
-  if (buildCasscfActiveOrbitals(casscf).length || Object.keys(getRecord(casscf.summary)).length) {
+  if (Object.keys(getRecord(casscf.summary)).length || buildCasscfActiveOrbitals(casscf).length) {
     count += 1;
   }
   if (getArray(getRecord(casscf.convergence).macro_iterations).length > 1) {
     count += 1;
   }
-  if (buildCasscfStateComparisons(casscf).some((row) => row.nevpt2Ev !== null || row.qdEv !== null)) {
+  // A corrected state contributes its energy whether it gets a comparison
+  // row of its own or is paired with a CASSCF state.
+  if (buildCasscfScientificStates(casscf).some((state) => state.method !== "CASSCF" && state.relativeEnergyEv !== null)) {
     count += 1;
   }
   if (getArray(getRecord(casscf.relativistic).qdpt_blocks).length) {

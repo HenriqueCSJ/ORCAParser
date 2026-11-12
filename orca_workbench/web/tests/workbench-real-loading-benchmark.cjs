@@ -1,22 +1,29 @@
 // Real-payload frontend profiling; no parser/backend calls or production edits.
 // node tests/workbench-real-loading-benchmark.cjs --root REPO --fixtures-dir DIR
 //   --out EXTERNAL_JSON --trials 5 [--cases casscf,tddft,frequencies]
-//   [--profile-dir EXTERNAL_DIR] [--casscf-spectra true]
-// The optional flag appends an independent CASE-spectra context for each CASSCF
-// fixture; MR loads first so its Spectra phase can measure reuse of that source.
+//   [--dist BUILT_DIST] [--profile-dir EXTERNAL_DIR] [--casscf-spectra true]
+//   [--casscf-deferred true] [--casscf-correctness baseline|candidate]
+//   [--casscf-export-baseline BASELINE_REPORT]
+// Deferred-panel timings use independent States→Spectra, audit, and NEVPT2 contexts.
+// Correctness runs after all timing samples in its own context for each CASSCF fixture.
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { chromium } = require("playwright");
 
 const DEFAULT_CASES = ["casscf", "tddft", "frequencies"];
+const CASSCF_STATES_SPECTRA = "casscf-states-spectra";
+const CASSCF_AUDIT = "casscf-open-audit";
+const CASSCF_NEVPT2 = "casscf-open-nevpt2";
 const METRICS = ["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration",
   "JSHeapUsedSize", "JSHeapTotalSize", "Nodes", "Documents", "LayoutCount", "RecalcStyleCount"];
 
 function parseArgs() {
   const args = {};
-  const allowed = ["root", "fixtures-dir", "out", "trials", "cases", "profile-dir", "casscf-spectra"];
+  const allowed = ["root", "fixtures-dir", "out", "trials", "cases", "dist", "profile-dir", "casscf-spectra",
+    "casscf-deferred", "casscf-correctness", "casscf-export-baseline"];
   for (let i = 2; i < process.argv.length; i += 2) {
     const flag = process.argv[i];
     assert.ok(flag.startsWith("--") && allowed.includes(flag.slice(2)), `Unknown flag ${flag}`);
@@ -30,9 +37,19 @@ function parseArgs() {
   args.root = path.resolve(args.root);
   args.out = path.resolve(args.out);
   args["fixtures-dir"] = path.resolve(args["fixtures-dir"]);
-  args["profile-dir"] = args["profile-dir"] ? path.resolve(args["profile-dir"]) : null;
-  assert.ok([undefined, "true", "false"].includes(args["casscf-spectra"]), "--casscf-spectra must be true or false");
-  args["casscf-spectra"] = args["casscf-spectra"] === "true";
+  for (const flag of ["dist", "profile-dir", "casscf-export-baseline"]) {
+    args[flag] = args[flag] ? path.resolve(args[flag]) : null;
+  }
+  for (const flag of ["casscf-spectra", "casscf-deferred"]) {
+    assert.ok([undefined, "true", "false"].includes(args[flag]), `--${flag} must be true or false`);
+    args[flag] = args[flag] === "true";
+  }
+  assert.ok([undefined, "baseline", "candidate"].includes(args["casscf-correctness"]),
+    "--casscf-correctness must be baseline or candidate");
+  if (args["casscf-export-baseline"]) {
+    assert.equal(args["casscf-correctness"], "candidate", "--casscf-export-baseline requires --casscf-correctness candidate");
+    assert.notEqual(args["casscf-export-baseline"], args.out, "Use a separate candidate output path");
+  }
   args.cases = args.cases ? args.cases.split(",").map(value => value.trim()) : DEFAULT_CASES;
   assert.ok(args.cases.length && new Set(args.cases).size === args.cases.length, "Use unique, nonempty cases");
   for (const name of args.cases) assert.match(name, /^[a-zA-Z0-9_-]+$/, "Unsafe fixture name");
@@ -44,7 +61,7 @@ function parseArgs() {
   return args;
 }
 
-function fixture(name, directory, casscfSpectra = false) {
+function fixture(name, directory, scenarioVariant = "historical") {
   const file = path.join(directory, `${name}.json`);
   const data = JSON.parse(fs.readFileSync(file, "utf8"));
   for (const key of ["job", "properties", "provenance", "snapshots"]) assert.ok(data[key], `${file}: missing ${key}`);
@@ -70,10 +87,14 @@ function fixture(name, directory, casscfSpectra = false) {
   if (data.properties.properties.casscf) instruments.push("multireference");
   if (data.properties.properties.tddft || data.properties.properties.vibrations) instruments.push("spectra");
   if (data.properties.properties.vibrations) instruments.push("vibrations");
+  const casscfSpectra = ["casscf-spectra-after-multireference", CASSCF_STATES_SPECTRA].includes(scenarioVariant);
+  if (scenarioVariant !== "historical") {
+    assert.ok(data.properties.properties.casscf, `${file}: ${scenarioVariant} requires CASSCF data`);
+    instruments.splice(0, instruments.length, "multireference");
+  }
   if (casscfSpectra) {
-    assert.ok(data.properties.properties.casscf, `${file}: separate CASSCF Spectra scenario requires CASSCF data`);
     assert.ok(data.scope_keys?.spectra?.length, `${file}: no declared CASSCF spectral dependencies`);
-    instruments.splice(0, instruments.length, "multireference", "spectra");
+    instruments.push("spectra");
   }
   assert.equal(data.catalog?.schema, "orca-workbench/property-catalog.v1", `${file}: catalog fixture required`);
   assert.equal(data.catalog.revision, job.result_revision, `${file}: incoherent fixture revision`);
@@ -150,8 +171,9 @@ function fixture(name, directory, casscfSpectra = false) {
       }
     }
   }
-  return { name: casscfSpectra ? `${name}-spectra` : name, fixtureName: name,
-    scenarioVariant: casscfSpectra ? "casscf-spectra-after-multireference" : "historical",
+  const caseName = scenarioVariant === "historical" ? name : `${name}-${scenarioVariant.replace(/^casscf-/, "")}`;
+  const reportName = scenarioVariant === "casscf-spectra-after-multireference" ? `${name}-spectra` : caseName;
+  return { name: reportName, fixtureName: name, scenarioVariant,
     hasCasscf: Boolean(data.properties.properties.casscf),
     file, job, sectionCount: data.properties.property_keys.length, responses, instruments,
     catalog, scopes, fieldResponses, revision: data.catalog.revision, scopeKeys: data.scope_keys,
@@ -250,7 +272,7 @@ async function ready(page, selected, moduleId) {
   }
 }
 
-async function phase(page, cdp, selected, name, button, moduleId, profileDir, trial, transport) {
+async function phase(page, cdp, selected, name, button, moduleId, profileDir, trial, transport, contentReady) {
   transport.phase = name;
   const before = await metrics(cdp);
   await page.evaluate(() => {
@@ -261,7 +283,8 @@ async function phase(page, cdp, selected, name, button, moduleId, profileDir, tr
   let result;
   try {
     await button.click();
-    await ready(page, selected, moduleId);
+    if (contentReady) await contentReady();
+    else await ready(page, selected, moduleId);
     result = await page.evaluate(async () => {
       // Two animation frames permit a rendering opportunity after the ready DOM.
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -291,14 +314,112 @@ async function phase(page, cdp, selected, name, button, moduleId, profileDir, tr
   return { name, module: moduleId, ...result };
 }
 
-async function runTrial(browser, url, selected, trial, profileDir) {
+function casscfPanels(page) {
+  const module = page.locator('[data-module-id="multireference"]');
+  return {
+    module,
+    audit: {
+      summary: module.locator(".module-audit-summary").filter({ hasText: "CASSCF/NEVPT2 method notes and exports" }),
+      content: module.locator(".casscf-gate-panel, .casscf-route-panel, .casscf-protocol-panel"),
+      ready: () => module.locator(".casscf-protocol-panel button").waitFor()
+    },
+    nevpt2: {
+      summary: module.locator(".scientific-context > summary").filter({ hasText: "Compare CASSCF and NEVPT2 excitation energies" }),
+      content: module.locator(".casscf-nevpt2-panel"),
+      ready: () => module.locator(".casscf-nevpt2-svg").waitFor()
+    }
+  };
+}
+
+async function downloadCasscfExports(page, module) {
+  const contents = {};
+  for (const [label, file, schema] of [
+    ["Export CASSCF claim routes", "orca-casscf-claim-route-matrix.json", "orca-workbench/casscf-claim-route-matrix.v1"],
+    ["Export CASSCF protocol", "orca-casscf-report-protocol.json", "orca-workbench/casscf-report-protocol.v1"]
+  ]) {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      module.getByRole("button", { name: label, exact: true }).click()
+    ]);
+    assert.equal(download.suggestedFilename(), file);
+    const bytes = fs.readFileSync(await download.path());
+    assert.equal(JSON.parse(bytes.toString("utf8")).schema, schema, `Unexpected ${file} schema`);
+    contents[file] = bytes;
+  }
+  return contents;
+}
+
+async function checkCasscf(page, nav, selected, mode) {
+  await page.getByRole("button", { name: "Load samples", exact: true }).click();
+  await ready(page, selected, "overview");
+  await nav.getByRole("button", { name: "CASSCF / NEVPT2", exact: true }).click();
+  await ready(page, selected, "multireference");
+  const { module, audit, nevpt2 } = casscfPanels(page);
+  await audit.summary.waitFor();
+  await nevpt2.summary.waitFor();
+  const tablesSummary = module.locator(".scientific-context > summary").filter({ hasText: "Additional parsed state tables" });
+  const tables = tablesSummary.locator("xpath=..").locator(".canvas-toolbar > select");
+  await tablesSummary.waitFor();
+  const initialCounts = { audit: await audit.content.count(), nevpt2: await nevpt2.content.count(), tables: await tables.count() };
+  assert.deepEqual(initialCounts, mode === "candidate" ? { audit: 0, nevpt2: 0, tables: 0 } : { audit: 3, nevpt2: 1, tables: 1 },
+    `Unexpected collapsed ${mode} panel DOM`);
+
+  await tablesSummary.click();
+  await tables.waitFor();
+  const initialTable = await tables.inputValue();
+  await tables.selectOption({ index: 1 });
+  const selectedTable = await tables.inputValue();
+  assert.notEqual(selectedTable, initialTable);
+  await tablesSummary.click();
+  await tables.waitFor({ state: "hidden" });
+  await tablesSummary.click();
+  await tables.waitFor();
+  assert.equal(await tables.inputValue(), selectedTable, "Parsed state table selection did not survive close/reopen");
+  await tablesSummary.click();
+  await tables.waitFor({ state: "hidden" });
+
+  const energy = module.getByRole("combobox", { name: "CASSCF energy reference", exact: true });
+  await energy.selectOption("absolute");
+  await nevpt2.summary.click();
+  await nevpt2.ready();
+  const search = nevpt2.content.getByRole("textbox", { name: "Search Complete state comparison data", exact: true });
+  await search.fill("NEVPT2");
+  await nevpt2.summary.click();
+  await search.waitFor({ state: "hidden" });
+  await nevpt2.summary.click();
+  await nevpt2.ready();
+  assert.equal(await search.inputValue(), "NEVPT2", "NEVPT2 comparison filter did not survive close/reopen");
+  await nevpt2.summary.click();
+  await search.waitFor({ state: "hidden" });
+
+  await audit.summary.click();
+  await audit.ready();
+  const first = await downloadCasscfExports(page, module);
+  await audit.summary.click();
+  await module.locator(".casscf-protocol-panel").waitFor({ state: "hidden" });
+  await audit.summary.click();
+  await audit.ready();
+  const reopened = await downloadCasscfExports(page, module);
+  assert.equal(await energy.inputValue(), "absolute", "States energy selection did not survive panel interactions");
+
+  const exports = {};
+  for (const [file, bytes] of Object.entries(first)) {
+    assert.ok(bytes.equals(reopened[file]), `Reopening audit changed ${file} bytes`);
+    exports[file] = { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+  }
+  return { mode, initial_collapsed_dom: initialCounts, additional_state_table_retained: true,
+    nevpt2_filter_retained: true, states_energy_retained: true,
+    audit_reopen_bytes_equal: true, exports };
+}
+
+async function runTrial(browser, url, selected, trial, profileDir, correctnessMode) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
   const result = { case: selected.name, trial, status: "running", page_errors: [], console_errors: [],
     request_failures: [], unexpected_api_requests: [], api_responses: [], phases: [] };
   const transport = { phase: null };
   let cdp;
   try {
-    await context.addInitScript(() => {
+    if (!correctnessMode) await context.addInitScript(() => {
       const benchmark = { armed: false, clickStart: null, longTasks: [], supported: PerformanceObserver.supportedEntryTypes.includes("longtask") };
       benchmark.collect = entries => {
         for (const entry of entries) benchmark.longTasks.push({ start_ms: entry.startTime, duration_ms: entry.duration,
@@ -338,9 +459,11 @@ async function runTrial(browser, url, selected, trial, profileDir) {
         await route.fulfill({ status: 501, contentType: "application/json", body });
       }
     });
-    cdp = await context.newCDPSession(page);
-    await cdp.send("Performance.enable");
-    if (profileDir) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 1000 }); }
+    if (!correctnessMode) {
+      cdp = await context.newCDPSession(page);
+      await cdp.send("Performance.enable");
+      if (profileDir) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 1000 }); }
+    }
     let rejectBootstrap;
     const bootstrapError = new Promise((resolve, reject) => { rejectBootstrap = reject; });
     const failBootstrap = error => rejectBootstrap(new Error(`Bootstrap page error: ${error}`));
@@ -354,16 +477,27 @@ async function runTrial(browser, url, selected, trial, profileDir) {
         bootstrapError
       ]);
     } finally { page.off("pageerror", failBootstrap); }
-    result.long_tasks_supported = await page.evaluate(() => window.__realBenchmark.supported);
-    result.phases.push(await phase(page, cdp, selected, "load-overview",
-      page.getByRole("button", { name: "Load samples", exact: true }), "overview", profileDir, trial, transport));
-    for (const instrument of selected.instruments) {
+    const nav = page.getByRole("navigation", { name: "Workbench views", exact: true });
+    if (correctnessMode) {
+      result.correctness = await checkCasscf(page, nav, selected, correctnessMode);
+    } else {
+      result.long_tasks_supported = await page.evaluate(() => window.__realBenchmark.supported);
+      result.phases.push(await phase(page, cdp, selected, "load-overview",
+        page.getByRole("button", { name: "Load samples", exact: true }), "overview", profileDir, trial, transport));
       const labels = { multireference: "CASSCF / NEVPT2", spectra: "Spectra", vibrations: "Vibrations" };
-      const nav = page.getByRole("navigation", { name: "Workbench views", exact: true });
-      result.phases.push(await phase(page, cdp, selected, `open-${instrument}`,
-        nav.getByRole("button", { name: labels[instrument], exact: true }), instrument, profileDir, trial, transport));
-      result.phases.push(await phase(page, cdp, selected, `return-overview-from-${instrument}`,
-        nav.getByRole("button", { name: "Overview", exact: true }), "overview", profileDir, trial, transport));
+      for (const instrument of selected.instruments) {
+        result.phases.push(await phase(page, cdp, selected, `open-${instrument}`,
+          nav.getByRole("button", { name: labels[instrument], exact: true }), instrument, profileDir, trial, transport));
+        if (selected.scenarioVariant === CASSCF_STATES_SPECTRA && instrument === "multireference") continue;
+        if ([CASSCF_AUDIT, CASSCF_NEVPT2].includes(selected.scenarioVariant)) {
+          const panel = casscfPanels(page)[selected.scenarioVariant === CASSCF_AUDIT ? "audit" : "nevpt2"];
+          result.phases.push(await phase(page, cdp, selected, selected.scenarioVariant,
+            panel.summary, instrument, profileDir, trial, transport, panel.ready));
+          break;
+        }
+        result.phases.push(await phase(page, cdp, selected, `return-overview-from-${instrument}`,
+          nav.getByRole("button", { name: "Overview", exact: true }), "overview", profileDir, trial, transport));
+      }
     }
     result.total_api_response_bytes = result.api_responses.reduce((sum, item) => sum + item.uncompressed_body_bytes, 0);
     assert.deepEqual(result.page_errors, [], "Browser page error");
@@ -406,24 +540,20 @@ function summaries(trials) {
   });
 }
 
-async function main() {
-  const args = parseArgs();
-  const webRoot = path.join(args.root, "orca_workbench", "web");
-  assert.ok(fs.existsSync(path.join(webRoot, "src", "App.tsx")), "--root must point to the repository");
-  const selected = args.cases.map(name => fixture(name, args["fixtures-dir"]));
-  if (args["casscf-spectra"]) {
-    const casscfCases = selected.filter(item => item.hasCasscf);
-    assert.ok(casscfCases.length, "--casscf-spectra requires a selected CASSCF fixture");
-    selected.push(...casscfCases.map(item => fixture(item.fixtureName, args["fixtures-dir"], true)));
+async function startServer(webRoot, dist, outputDirectory, dependencies) {
+  const { createServer, preview } = await import("vite");
+  const host = { host: "127.0.0.1", port: 0, open: false };
+  if (dist) {
+    assert.ok(fs.statSync(path.join(dist, "index.html"), { throwIfNoEntry: false })?.isFile(),
+      "--dist must point to a built frontend containing index.html");
+    const server = await preview({ configFile: false, root: webRoot, logLevel: "error",
+      build: { outDir: dist }, preview: host });
+    return { server, cacheDir: null };
   }
-  fs.mkdirSync(path.dirname(args.out), { recursive: true });
-  if (args["profile-dir"]) fs.mkdirSync(args["profile-dir"], { recursive: true });
-  const { createServer } = await import("vite");
   const { default: react } = await import("@vitejs/plugin-react");
-  const dependencies = path.resolve(__dirname, "../node_modules");
   // Resolve dependencies from this harness, including when the source root is a
   // clean checkpoint without node_modules. No dependency junction is created.
-  const cacheDir = fs.mkdtempSync(path.join(path.dirname(args.out), ".workbench-vite-"));
+  const cacheDir = fs.mkdtempSync(path.join(outputDirectory, ".workbench-vite-"));
   const server = await createServer({ configFile: false, root: webRoot, cacheDir, logLevel: "error",
     plugins: [react({ exclude: [/node_modules/, /[\\/]\.workbench-vite-[^\\/]+[\\/]/] })],
     resolve: { alias: [
@@ -432,18 +562,57 @@ async function main() {
       { find: "react-dom/server", replacement: require.resolve("react-dom/server.browser") },
       ...["react-dom", "react", "lucide-react", "three"].map(find => ({ find, replacement: path.join(dependencies, find) }))
     ] },
-    server: { host: "127.0.0.1", port: 0, open: false, fs: { allow: [webRoot, dependencies] } } });
+    server: { ...host, fs: { allow: [webRoot, dependencies] } } });
+  try {
+    await server.listen();
+    return { server, cacheDir };
+  } catch (error) {
+    await server.close();
+    throw error;
+  }
+}
+
+async function main() {
+  const args = parseArgs();
+  const webRoot = path.join(args.root, "orca_workbench", "web");
+  assert.ok(fs.existsSync(path.join(webRoot, "src", "App.tsx")), "--root must point to the repository");
+  const selected = args.cases.map(name => fixture(name, args["fixtures-dir"]));
+  const casscfCases = selected.filter(item => item.hasCasscf);
+  const variants = [];
+  if (args["casscf-spectra"]) variants.push("casscf-spectra-after-multireference");
+  if (args["casscf-deferred"]) variants.push(CASSCF_STATES_SPECTRA, CASSCF_AUDIT, CASSCF_NEVPT2);
+  if (variants.length || args["casscf-correctness"]) {
+    assert.ok(casscfCases.length, "CASSCF options require a selected CASSCF fixture");
+  }
+  for (const item of casscfCases) {
+    selected.push(...variants.map(variant => fixture(item.fixtureName, args["fixtures-dir"], variant)));
+  }
+  let baseline;
+  if (args["casscf-export-baseline"]) {
+    baseline = JSON.parse(fs.readFileSync(args["casscf-export-baseline"], "utf8"));
+    assert.equal(baseline.status, "passed", "Expected a passing baseline benchmark report");
+    assert.equal(baseline.casscf_correctness_mode, "baseline", "Expected a report from --casscf-correctness baseline");
+  }
+  const outputDirectory = path.dirname(args.out);
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  if (args["profile-dir"]) fs.mkdirSync(args["profile-dir"], { recursive: true });
+  const dependencies = path.resolve(__dirname, "../node_modules");
+  const { server, cacheDir } = await startServer(webRoot, args.dist, outputDirectory, dependencies);
   const report = {
     schema_version: 1, created_at: new Date().toISOString(), measurement_status: "preliminary",
     source_root: args.root, fixtures_dir: args["fixtures-dir"], output: args.out, trials_per_case: args.trials,
+    frontend_mode: args.dist ? "vite-production-preview" : "vite-development", dist: args.dist,
     optional_casscf_spectra: args["casscf-spectra"],
+    optional_casscf_deferred: args["casscf-deferred"], casscf_correctness_mode: args["casscf-correctness"] || null,
+    casscf_export_baseline: args["casscf-export-baseline"],
     harness: __filename, browser_channel: process.env.WORKBENCH_BROWSER_CHANNEL || "msedge",
     viewport: { width: 1280, height: 900 }, cpu_profiling: Boolean(args["profile-dir"]), cpu_sampling_interval_us: 1000,
     host: { platform: process.platform, arch: process.arch, logical_cpus: os.cpus().length, node: process.version },
     scenario: "Real legacy complete payload or negotiated catalog/complete-section/object-field payloads, all pre-stringified; one parsed job per isolated context",
     timing: "Browser capture-phase click to source-derived ready DOM plus two animation frames; bootstrap/navigation excluded",
-    limits: ["Vite development build; shared Vite server/process and browser, fresh browser context per trial",
-      "First trial can include Vite transforms; no warmup or sample exclusion is performed",
+    limits: ["Shared Vite server/process and browser, fresh browser context per trial",
+      args.dist ? "Vite preview serves prebuilt production assets; no warmup or sample exclusion is performed"
+        : "First development trial can include Vite transforms; no warmup or sample exclusion is performed",
       "API route mocks exclude parser, backend storage, network latency, compression, and server JSON encoding",
       "Response bytes are exact UTF-8 JSON body sizes, not network transfer sizes",
       "Per-phase bytes group requests initiated during that phase; requests outside phases remain in trial totals",
@@ -461,11 +630,10 @@ async function main() {
       prepared_field_body_bytes: Object.fromEntries(Object.entries(item.fieldResponses).map(([key, value]) => [key, value.bytes])),
       prepared_scope_body_bytes: Object.fromEntries(Object.entries(item.scopes).map(([keys, value]) => [keys, value.bytes])),
       response_body_bytes: Object.fromEntries(Object.entries(item.responses).map(([url, value]) => [url, value.bytes])) })),
-    trials: [], summaries: []
+    trials: [], summaries: [], correctness: []
   };
   let browser;
   try {
-    await server.listen();
     browser = await chromium.launch({ channel: report.browser_channel, headless: true });
     report.browser_version = browser.version();
     const url = `http://127.0.0.1:${server.httpServer.address().port}/`;
@@ -480,11 +648,32 @@ async function main() {
         if (result.status !== "passed") break trialLoop;
       }
     }
+    if (args["casscf-correctness"] && report.trials.every(item => item.status === "passed")) {
+      for (const item of casscfCases) {
+        const result = await runTrial(browser, url, item, null, null, args["casscf-correctness"]);
+        if (baseline && result.status === "passed") {
+          try {
+            const expected = baseline.correctness.find(check => check.case === item.name && check.status === "passed");
+            assert.ok(expected, `Baseline report has no passing export check for ${item.name}`);
+            assert.deepEqual(result.correctness.exports, expected.correctness.exports, "CASSCF export size or SHA-256 differs from baseline");
+            result.correctness.baseline_export_digests_equal = true;
+          } catch (error) {
+            result.status = "failed";
+            result.error = String(error.stack || error);
+          }
+        }
+        report.correctness.push(result);
+        console.log(`${item.name} correctness: ${result.status}${result.error ? `: ${result.error.split("\n")[0]}` : ""}`);
+        if (result.status !== "passed") break;
+      }
+    }
   } finally {
     if (browser) await browser.close();
     await server.close();
     report.summaries = summaries(report.trials);
-    report.status = report.trials.length === args.trials * selected.length && report.trials.every(item => item.status === "passed") ? "passed" : "failed";
+    const correctnessCount = args["casscf-correctness"] ? casscfCases.length : 0;
+    report.status = report.trials.length === args.trials * selected.length && report.trials.every(item => item.status === "passed")
+      && report.correctness.length === correctnessCount && report.correctness.every(item => item.status === "passed") ? "passed" : "failed";
     fs.writeFileSync(args.out, JSON.stringify(report, null, 2));
   }
   console.log(`Preliminary ${report.status}: ${args.out}`);
