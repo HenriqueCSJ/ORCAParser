@@ -110,6 +110,31 @@ def test_explicit_spin_labels_and_scientific_fortran_precision():
     assert precision["exponent_range"] == [-2, -2]
 
 
+def test_ao_rows_with_absent_or_empty_values_leave_index_and_spin_boundaries():
+    first = page([0], [(0, "C", "1s", [.2])], occupations=[1])
+    second = page([1], [(0, "C", "1s", [.4])], occupations=[0])
+    beta_page = page([0], [(0, "C", "1s", [.5]), (0, "C", "1pz", [.6])], occupations=[1])
+    absent = "  0C 1pz"
+    empty = "  0C 1pz \u2003"
+    body = ["SPIN UP ORBITALS", *first, "\u2003\t", absent, *second, empty, "SPIN DOWN ORBITALS", *beta_page]
+    block, = parse(body, "MOLECULAR ORBITALS (UHF)")["blocks"]
+    alpha, beta = block["channels"]
+
+    assert [alpha["spin"], beta["spin"]] == ["alpha", "beta"]
+    assert alpha["mo_indices"] == [0, 1]
+    assert alpha["coefficients"] == [[.2, .4], [None, None]]
+    assert alpha["ao_rows"][1]["printed_label"] == "0C 1pz"
+    first_missing_line = body.index(absent) + 4
+    second_missing_line = body.index(empty) + 4
+    assert alpha["ao_rows"][1]["source_line"] == first_missing_line
+    assert [(row["code"], row["source_line"], row["raw_line"]) for row in alpha["diagnostics"]] == [
+        ("numeric_column_count", first_missing_line, ""),
+        ("numeric_column_count", second_missing_line, ""),
+    ]
+    assert beta["mo_indices"] == [0]
+    assert beta["coefficients"] == [[.5], [.6]]
+
+
 def test_missing_ao_row_on_later_page_is_null_never_zero_or_dropped():
     block = parse(page([0], [(0, "C", "1s", [.6]), (0, "C", "1pz", [0])]) + page([1], [(0, "C", "1s", [.4])]))["blocks"][0]
     channel = block["channels"][0]

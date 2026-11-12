@@ -192,31 +192,34 @@ def _parse_page(lines: list[str], cursor: int, stop: int, spin: str | None) -> t
     rows = []
     occurrences: Counter = Counter()
     last = max(start, cursor - 1)
+    column_count = len(indices)
+    coefficient_precision = precision["coefficients"]
     while cursor < stop:
-        stripped = lines[cursor].strip()
-        if not stripped:
-            cursor += 1
-            continue
-        if _INDEX_ROW.fullmatch(lines[cursor]) or _spin_label(lines[cursor]):
-            break
-        match = _AO.match(lines[cursor])
+        line = lines[cursor]
+        match = _AO.match(line)
         if not match:
+            if not line.strip():
+                cursor += 1
+                continue
+            # The block parser owns the next index row or spin header.
             break
+        source_line = cursor + 1
         atom_index, symbol, label = int(match["atom"]), match["symbol"], match["label"]
         identity = (atom_index, symbol, label)
         occurrence = occurrences[identity]
         occurrences[identity] += 1
         if occurrence:
-            diagnostics.append(_diagnostic("repeated_ao_identity", "AO label repeats within one MO page; rows are preserved separately by their occurrence.", cursor + 1))
+            diagnostics.append(_diagnostic("repeated_ao_identity", "AO label repeats within one MO page; rows are preserved separately by their occurrence.", source_line))
         if not _LABEL.fullmatch(label):
-            diagnostics.append(_diagnostic("unsupported_ao_label", "AO label is not a recognized real ORCA shell/component label; it is retained without reinterpretation.", cursor + 1, raw=label))
+            diagnostics.append(_diagnostic("unsupported_ao_label", "AO label is not a recognized real ORCA shell/component label; it is retained without reinterpretation.", source_line, raw=label))
         raw_values = match["values"] or ""
-        row_values = _numeric_values(raw_values, len(indices), cursor + 1, "coefficients", precision["coefficients"], diagnostics,
-                                     centers=centers, offset=match.start("values") if match["values"] is not None else len(lines[cursor]),
-                                     column_spans=column_spans)
-        printed_end = match.start("values") if match["values"] is not None else len(lines[cursor])
+        printed_end = match.start("values")
+        if printed_end == -1:
+            printed_end = len(line)
+        row_values = _numeric_values(raw_values, column_count, source_line, "coefficients", coefficient_precision, diagnostics,
+                                     centers=centers, offset=printed_end, column_spans=column_spans)
         rows.append({"identity": (*identity, occurrence), "atom_index": atom_index, "symbol": symbol, "label": label,
-                     "printed_label": lines[cursor][:printed_end].strip(), "source_line": cursor + 1, "values": row_values})
+                     "printed_label": line[:printed_end].strip(), "source_line": source_line, "values": row_values})
         last = cursor
         cursor += 1
     if not rows:

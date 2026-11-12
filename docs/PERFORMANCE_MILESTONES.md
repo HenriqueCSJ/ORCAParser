@@ -1407,11 +1407,63 @@ and coupled-cluster suite finished with 293 passed and one existing Windows
 link-privilege skip (`warnings-regressions.txt`). Local checkpoint:
 `checkpoint/performance-warning-scan-20261112`.
 
+## MO coefficient row recognition
+
+The MO page reader tries the existing AO expression first. Blank lines still
+advance the page cursor. Other unmatched lines stay available to the block
+reader, which owns MO index and spin headers. AO, index and spin patterns are
+disjoint. The reader takes the coefficient capture offset once and uses it for
+both fixed-width recovery and the printed label. Absent and empty coefficient
+groups preserve their original offsets and missing-value diagnostics.
+
+The tracked regression combines a Unicode blank, an AO row without a
+coefficient group, a row with an empty group, and subsequent index and spin
+headers. It checks exact source lines, labels, matrices and diagnostics.
+An additional 1,000 deterministic synthetic histories reproduce the exact
+serialized baseline MO results. They include repeated and invalid indices,
+irregular AO rows, numeric errors, Unicode blanks and spin switches.
+
+The paired benchmark uses fresh Windows Python processes and `34c86d2` as
+baseline. Three alternating pairs use the 135 MB AsC output, and two pairs
+each use real TDDFT, CASSCF and STEOM controls from D:. All 18 parses reproduce
+complete canonical data, supporting warnings, summary and provenance. Both
+AsC spin channels retain the complete 1,943 × 1,943 coefficient matrices.
+
+| Output | Complete service median before / after | MO stage median before / after |
+| --- | --- | --- |
+| AsC unrestricted | 65.40 / 56.84 s (13.1% lower) | 22.24 / 19.45 s (12.6% lower) |
+| RDB TDDFT | 6.83 / 6.43 s | 1.921 / 1.760 s |
+| Neutral HHol CASSCF | 10.35 / 9.99 s | 2.097 / 1.893 s |
+| F3CNO STEOM | 1.57 / 1.34 s | 0.395 / 0.317 s |
+
+AsC elapsed samples are 65.09 / 66.30 / 65.40 s before and 59.18 / 56.84 /
+49.07 s after. Peak process working-set medians are 654.68 and 654.77 MiB.
+The benchmark times the normal service with exports disabled, records memory
+before digest generation, and checks source sizes and modification times.
+Host scheduling, CPU frequency and file caches are uncontrolled. The entire
+service varies more than the isolated MO stage.
+
+Private evidence is `ao-dispatch-comparison.json`, `ao-dispatch-paired.py`,
+`ao-dispatch-differential.json` and the per-process reports under the existing
+performance directory.
+
+Three real service parses overlap before their first MO page, including two
+opens of the same TDDFT output. All complete and supporting digests match their
+serial controls (`ao-dispatch-real-race.json`). The first broad test run hit
+host memory pressure and recorded 34 process/batch test failures with the
+default admission reserve (`ao-dispatch-regressions.txt`). The broad rerun
+uses a 256 MiB reserve in the test parent for tiny worker fixtures, with 591
+passed and one existing Windows link-privilege skip. Once memory became
+available, all 50 process and batch tests passed again with the ordinary
+defaults (`ao-dispatch-worker-default-recheck.txt`). Production admission is
+unchanged. Local checkpoint: `checkpoint/performance-ao-dispatch-20261112`.
+
 ## Next milestones
 
 3. MO page assembly reduces large-file temporary memory. The shared collector
    reduces post-parse warning work over dense numeric payloads. Additional
-   CPU work remains inside MO row parsing and other large-file parser scans.
+   CPU work remains inside numeric-token handling and other large-file parser
+   scans after removing redundant MO row classification.
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
    are verified for correctness and transfer behavior. The production
    disclosure replay verifies the CASSCF paths above against `06f2ebd`.
