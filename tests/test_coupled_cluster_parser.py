@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
 from orca_parser import ORCAParser
+from orca_parser.modules.coupled_cluster import (
+    EOMSTEOMModule,
+    _EOM_STEOM_CALCULATION_RE,
+    _is_eom_steom_calculation_header,
+)
 from orca_parser.modules.transition_orbitals import parse_natural_transition_orbitals
 
 
@@ -18,6 +25,43 @@ def _require_sample(path: Path) -> Path:
     if not path.exists():
         pytest.skip(f"local private sample is not present: {path.name}")
     return path
+
+
+@pytest.mark.parametrize("line", [
+    "     21    0.33460    -0.00126",
+    "UHF EOM-DLPNO-CCSD CALCULATION",
+    "RHFSTEOM-CCSD CALCULATION",
+    "*** rohf\teom-ccsd\tcalculation ***",
+    "note: EOM-CCSD CALCULATION",
+    "RHF EOM-CCSD CALCULATION_STARTED",
+    "RHF EOM-CCSD RESULTS",
+    "EOM-DLPNO-CCſD CALCULATİON",
+    "αEOM-CCSD CALCULATION",
+    "α EOM-CCSD\u00a0CALCULATION",
+    " " * 2000,
+])
+def test_eom_header_prefilter_preserves_original_pattern(line: str) -> None:
+    assert _is_eom_steom_calculation_header(line) == bool(_EOM_STEOM_CALCULATION_RE.search(line))
+
+
+def test_eom_header_detection_is_isolated_without_input_echo() -> None:
+    headers = ["   UHF EOM-DLPNO-CCSD CALCULATION", "   RHF STEOM-CCSD CALCULATION"]
+    numeric_lines = ["   21     0.33460    -0.00126"] * 128
+    sources = [numeric_lines + [header] for header in headers] + [numeric_lines]
+    barrier = Barrier(len(sources), timeout=10)
+
+    def parse(lines: list[str]):
+        barrier.wait()
+        return EOMSTEOMModule({}).parse(lines)
+
+    with ThreadPoolExecutor(max_workers=len(sources)) as executor:
+        eom, steom, absent = executor.map(parse, sources)
+
+    assert eom is not None and steom is not None
+    assert absent is None
+    for parsed, header, kind in zip((eom, steom), headers, ("eom_ccsd", "steom_ccsd")):
+        blocks = parsed["calculation_blocks"]
+        assert [(block["title"], block["calculation_kind"]) for block in blocks] == [(header.strip(), kind)]
 
 
 def test_ccsdt_sample_parses_f12_triples_convergence_and_shared_sections() -> None:

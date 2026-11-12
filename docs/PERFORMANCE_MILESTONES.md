@@ -1141,12 +1141,60 @@ at most twenty further minutes from 11:32:37 UTC on 1 November 2026, then pause
 the Goal even if broader work remains. No later milestone was begun. Previous
 5B1 checkpoint and all raw D: sources/live servers remain preserved.
 
+## EOM/STEOM header scanning
+
+The Python parser now skips the header regex on ASCII lines that lack the
+required `-CCSD` token. The original pattern still decides boundary, case and
+whitespace matches on candidates and Unicode lines. Method detection, CIS seed
+termination and block discovery use the same predicate. The plugin retains its
+existing shared spectrum-table and NTO parsers.
+
+Fresh parse controls compare `3353515` with the candidate under the same Windows
+Python 3.13.9, with exports disabled. Three rounds alternate version order and
+rotate file order. All 24 complete canonical data digests match within each
+case. Sources on D: keep their original sizes and timestamps. Medians in seconds:
+
+| Real output | Complete parse before / after | EOM/STEOM stage before / after |
+| --- | --- | --- |
+| RDB TDDFT | 13.627 / 11.295 (17.1% lower) | 1.394 / 0.068 |
+| Neutral HHol CASSCF | 17.656 / 17.327 (1.9% lower) | 1.347 / 0.053 |
+| F3CNO frequencies | 4.145 / 3.952 (4.7% lower) | 0.160 / 0.012 |
+| F3CNO STEOM | 2.781 / 2.510 (9.7% lower) | 0.393 / 0.201 |
+
+The complete CASSCF parse was slower in two rounds and faster in one. The
+stage time improved in all four cases in every round. The positive STEOM case
+includes two EOM-DLPNO blocks and one STEOM block. Timing includes the Workbench
+parsing service and excludes digest generation, browser and network latency.
+Host load and OS caches remain uncontrolled. Private inputs, per-round timings
+and complete-data comparisons are in `m9-eom-speed.json` and `m9-eom-speed/`
+under the existing performance directory.
+
+The separate memory control samples process RSS every 50 ms across all four
+sources and digest verification. Peak RSS was 257.91 / 266.82 MiB, before /
+after, in one instrumented pair. All eight digests match. This pair establishes
+no memory saving, and its instrumented durations are excluded from the speed
+medians. Report: `m9-eom-memory.json` and its raw samples.
+
+The 16 focused tests cover existing coupled-cluster/STEOM examples, literal
+and Unicode parity with the original regex, and concurrent direct module
+parses without input echoes. In the independent D: concurrency control, a
+barrier releases two opens of the STEOM source and one TDDFT open together.
+Both STEOM parses retain the three blocks and spectra, TDDFT has no EOM/STEOM
+section, and each full payload matches its serial digest (`m9-eom-real-race.json`).
+
+Full regression: 856 passed and two existing skips (missing Raman samples and
+Windows symbolic-link privileges), in 654.33 s (`m9-eom-full-release.txt`).
+Local checkpoint: `checkpoint/performance-eom-scan-20261112`.
+
 ## Next milestones
 
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
    are verified for correctness and transfer behavior. CASSCF interaction speed
    remains unresolved, including a slower state-to-Spectra sequence. Preserve
    all controls and profile production rendering before further UI speed claims.
+   The CASSCF States view currently prepares the closed NEVPT2 comparison and
+   method audit. Measure first render, audit opening and States-to-Spectra with
+   real payloads and private production builds before evaluating deferred work.
    4B1/4B2 supply the server protocol/catalog activation ownership; 4A shares
    derived models and defers audit work. This is not completion of the speed goal.
 5. 5A implements versioned live calculation reuse, input validation, deduplicated

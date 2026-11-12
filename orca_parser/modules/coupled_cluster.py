@@ -221,6 +221,10 @@ def _looks_like_eom_steom_output(lines: Sequence[str], context: Dict[str, Any]) 
 
 
 def _is_eom_steom_calculation_header(line: str) -> bool:
+    # Both header forms require -CCSD. Preserve the regex's Unicode case
+    # matching for non-ASCII lines and its boundary checks for all candidates.
+    if line.isascii() and "-CCSD" not in line.upper():
+        return False
     return bool(_EOM_STEOM_CALCULATION_RE.search(line))
 
 
