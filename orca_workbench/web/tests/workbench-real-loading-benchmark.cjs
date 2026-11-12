@@ -4,6 +4,8 @@
 //   [--dist BUILT_DIST] [--profile-dir EXTERNAL_DIR] [--casscf-spectra true]
 //   [--casscf-deferred true] [--casscf-correctness baseline|candidate]
 //   [--casscf-export-baseline BASELINE_REPORT]
+//   [--specialist-checks true]
+//   [--startup true] [--warm-specialists true]
 // Deferred-panel timings use independent States→Spectra, audit, and NEVPT2 contexts.
 // Correctness runs after all timing samples in its own context for each CASSCF fixture.
 const assert = require("node:assert/strict");
@@ -23,7 +25,7 @@ const METRICS = ["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyl
 function parseArgs() {
   const args = {};
   const allowed = ["root", "fixtures-dir", "out", "trials", "cases", "dist", "profile-dir", "casscf-spectra",
-    "casscf-deferred", "casscf-correctness", "casscf-export-baseline"];
+    "casscf-deferred", "casscf-correctness", "casscf-export-baseline", "startup", "warm-specialists", "specialist-checks"];
   for (let i = 2; i < process.argv.length; i += 2) {
     const flag = process.argv[i];
     assert.ok(flag.startsWith("--") && allowed.includes(flag.slice(2)), `Unknown flag ${flag}`);
@@ -40,10 +42,11 @@ function parseArgs() {
   for (const flag of ["dist", "profile-dir", "casscf-export-baseline"]) {
     args[flag] = args[flag] ? path.resolve(args[flag]) : null;
   }
-  for (const flag of ["casscf-spectra", "casscf-deferred"]) {
+  for (const flag of ["casscf-spectra", "casscf-deferred", "startup", "warm-specialists", "specialist-checks"]) {
     assert.ok([undefined, "true", "false"].includes(args[flag]), `--${flag} must be true or false`);
     args[flag] = args[flag] === "true";
   }
+  if (args["specialist-checks"]) assert.ok(args.dist, "Specialist checks require --dist");
   assert.ok([undefined, "baseline", "candidate"].includes(args["casscf-correctness"]),
     "--casscf-correctness must be baseline or candidate");
   if (args["casscf-export-baseline"]) {
@@ -272,33 +275,47 @@ async function ready(page, selected, moduleId) {
   }
 }
 
-async function phase(page, cdp, selected, name, button, moduleId, profileDir, trial, transport, contentReady) {
+async function recordPhase(page, cdp, selected, name, moduleId, profileDir, trial, transport, waitForReady) {
+  const navigation = name === "cold-startup";
   transport.phase = name;
   const before = await metrics(cdp);
-  await page.evaluate(() => {
+  if (!navigation) await page.evaluate(() => {
     window.__realBenchmark.clickStart = null;
     window.__realBenchmark.armed = true;
   });
   if (profileDir) await cdp.send("Profiler.start");
   let result;
   try {
-    await button.click();
-    if (contentReady) await contentReady();
-    else await ready(page, selected, moduleId);
-    result = await page.evaluate(async () => {
+    await waitForReady();
+    result = await page.evaluate(async ({ navigation, trackScripts }) => {
       // Two animation frames permit a rendering opportunity after the ready DOM.
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const benchmark = window.__realBenchmark;
       const end = performance.now();
       benchmark.collect(benchmark.observer?.takeRecords() || []);
-      const start = benchmark.clickStart;
+      const start = navigation ? 0 : benchmark.clickStart;
       if (start === null) throw new Error("Click timestamp was not captured");
       const tasks = benchmark.longTasks.filter(task => task.start_ms < end && task.start_ms + task.duration_ms > start);
-      return { browser_click_start_ms: start, browser_ready_ms: end, elapsed_ms: end - start,
+      const result = { [navigation ? "browser_navigation_start_ms" : "browser_click_start_ms"]: start,
+        browser_ready_ms: end, elapsed_ms: end - start,
         long_tasks: tasks, long_task_count: tasks.length,
         long_task_total_ms: tasks.reduce((sum, task) => sum + task.duration_ms, 0),
         long_task_max_ms: Math.max(0, ...tasks.map(task => task.duration_ms)) };
-    });
+      if (trackScripts) {
+        const scripts = performance.getEntriesByType("resource")
+          .filter(entry => entry.startTime >= start && entry.responseEnd <= end
+            && (entry.initiatorType === "script" || /\.[cm]?js$/i.test(new URL(entry.name).pathname)))
+          .map(entry => ({ url: entry.name, initiator_type: entry.initiatorType,
+            start_ms: entry.startTime, response_end_ms: entry.responseEnd, decoded_body_bytes: entry.decodedBodySize,
+            encoded_body_bytes: entry.encodedBodySize, transfer_size_bytes: entry.transferSize }));
+        result.js_resources = scripts;
+        result.js_resource_count = scripts.length;
+        result.js_decoded_body_bytes = scripts.reduce((sum, script) => sum + script.decoded_body_bytes, 0);
+        result.js_encoded_body_bytes = scripts.reduce((sum, script) => sum + script.encoded_body_bytes, 0);
+        result.js_transfer_size_bytes = scripts.reduce((sum, script) => sum + script.transfer_size_bytes, 0);
+      }
+      return result;
+    }, { navigation, trackScripts: transport.trackScripts });
   } finally {
     if (profileDir) {
       const { profile } = await cdp.send("Profiler.stop");
@@ -312,6 +329,14 @@ async function phase(page, cdp, selected, name, button, moduleId, profileDir, tr
   result.cdp = { before, after, delta: Object.fromEntries(METRICS.filter(key => key in after && key in before)
     .map(key => [key, after[key] - before[key]])) };
   return { name, module: moduleId, ...result };
+}
+
+async function phase(page, cdp, selected, name, button, moduleId, profileDir, trial, transport, contentReady) {
+  return recordPhase(page, cdp, selected, name, moduleId, profileDir, trial, transport, async () => {
+    await button.click();
+    if (contentReady) await contentReady();
+    else await ready(page, selected, moduleId);
+  });
 }
 
 function casscfPanels(page) {
@@ -412,13 +437,65 @@ async function checkCasscf(page, nav, selected, mode) {
     audit_reopen_bytes_equal: true, exports };
 }
 
-async function runTrial(browser, url, selected, trial, profileDir, correctnessMode) {
+const casscfChunk = /\/assets\/MultiReferenceWorkspace-[^/]+\.js$/;
+
+async function interceptCasscfChunk(context, reject) {
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  const requests = [];
+  await context.route(casscfChunk, async route => {
+    requests.push(route.request().url());
+    if (reject) await route.abort();
+    else {
+      await hold;
+      await route.continue();
+    }
+  });
+  return { requests, release };
+}
+
+async function checkSpecialist(page, nav, selected, chunk, reject) {
+  await page.getByRole("button", { name: "Load samples", exact: true }).click();
+  await ready(page, selected, "overview");
+  assert.equal(chunk.requests.length, 0, "CASSCF renderer downloaded before selection");
+  const selectCasscf = () => nav.getByRole("button", { name: "CASSCF / NEVPT2", exact: true }).click();
+  const code = page.waitForRequest(casscfChunk);
+  const data = page.waitForResponse(response => response.ok() && response.url().endsWith("/property-fields")
+    && response.request().postDataJSON()?.property_key === "casscf");
+  await selectCasscf();
+  await Promise.all([code, data]);
+  if (reject) {
+    await page.getByRole("alert").getByRole("button", { name: "Reload Workbench", exact: true }).waitFor();
+  } else {
+    assert.equal(await page.locator(".casscf-states-workspace").count(), 0, "States mounted before the held renderer arrived");
+  }
+  await nav.getByRole("button", { name: "Spectra", exact: true }).click();
+  await ready(page, selected, "spectra");
+  if (!reject) {
+    const completed = page.waitForResponse(response => casscfChunk.test(response.url()) && response.ok());
+    chunk.release();
+    await completed;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await ready(page, selected, "spectra");
+    assert.equal(await page.locator(".casscf-states-workspace").count(), 0, "Late CASSCF code changed the active view");
+    await selectCasscf();
+    await ready(page, selected, "multireference");
+    assert.equal(chunk.requests.length, 1, "Switching back downloaded the CASSCF renderer again");
+  }
+  return { rejected_chunk: reject, chunk_requests: chunk.requests.length, scoped_data_started_with_code: true };
+}
+
+async function runTrial(browser, url, selected, trial, profileDir, correctnessMode, { startup, warmSpecialists } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
   const result = { case: selected.name, trial, status: "running", page_errors: [], console_errors: [],
     request_failures: [], unexpected_api_requests: [], api_responses: [], phases: [] };
-  const transport = { phase: null };
+  const transport = { phase: null, trackScripts: Boolean(startup || warmSpecialists) };
+  const specialist = correctnessMode === "specialist-race" || correctnessMode === "specialist-failure";
+  const rejectChunk = correctnessMode === "specialist-failure";
+  let chunk;
   let cdp;
   try {
+    if (specialist) chunk = await interceptCasscfChunk(context, rejectChunk);
     if (!correctnessMode) await context.addInitScript(() => {
       const benchmark = { armed: false, clickStart: null, longTasks: [], supported: PerformanceObserver.supportedEntryTypes.includes("longtask") };
       benchmark.collect = entries => {
@@ -467,23 +544,35 @@ async function runTrial(browser, url, selected, trial, profileDir, correctnessMo
     let rejectBootstrap;
     const bootstrapError = new Promise((resolve, reject) => { rejectBootstrap = reject; });
     const failBootstrap = error => rejectBootstrap(new Error(`Bootstrap page error: ${error}`));
+    const samples = page.getByRole("button", { name: "Load samples", exact: true });
+    const bootstrap = async () => {
+      if (startup) {
+        await page.goto(url, { waitUntil: "commit" });
+        const home = page.getByRole("main", { name: "Workbench home", exact: true });
+        await home.waitFor({ state: "visible" });
+        await home.getByRole("button", { name: "Load samples", exact: true }).and(page.locator(":enabled"))
+          .waitFor({ state: "visible" });
+      } else {
+        await page.goto(url);
+        await samples.waitFor();
+      }
+    };
     page.on("pageerror", failBootstrap);
     try {
-      await Promise.race([
-        (async () => {
-          await page.goto(url);
-          await page.getByRole("button", { name: "Load samples", exact: true }).waitFor();
-        })(),
-        bootstrapError
-      ]);
+      const waitForHome = () => Promise.race([bootstrap(), bootstrapError]);
+      if (startup) {
+        result.phases.push(await recordPhase(page, cdp, selected, "cold-startup", "home", profileDir, trial, transport, waitForHome));
+      } else await waitForHome();
     } finally { page.off("pageerror", failBootstrap); }
     const nav = page.getByRole("navigation", { name: "Workbench views", exact: true });
-    if (correctnessMode) {
+    if (specialist) {
+      result.correctness = await checkSpecialist(page, nav, selected, chunk, rejectChunk);
+    } else if (correctnessMode) {
       result.correctness = await checkCasscf(page, nav, selected, correctnessMode);
     } else {
       result.long_tasks_supported = await page.evaluate(() => window.__realBenchmark.supported);
       result.phases.push(await phase(page, cdp, selected, "load-overview",
-        page.getByRole("button", { name: "Load samples", exact: true }), "overview", profileDir, trial, transport));
+        samples, "overview", profileDir, trial, transport));
       const labels = { multireference: "CASSCF / NEVPT2", spectra: "Spectra", vibrations: "Vibrations" };
       for (const instrument of selected.instruments) {
         result.phases.push(await phase(page, cdp, selected, `open-${instrument}`,
@@ -498,12 +587,25 @@ async function runTrial(browser, url, selected, trial, profileDir, correctnessMo
         result.phases.push(await phase(page, cdp, selected, `return-overview-from-${instrument}`,
           nav.getByRole("button", { name: "Overview", exact: true }), "overview", profileDir, trial, transport));
       }
+      if (warmSpecialists && selected.scenarioVariant === "historical") {
+        for (const instrument of selected.instruments) {
+          result.phases.push(await phase(page, cdp, selected, `open-${instrument}-warm`,
+            nav.getByRole("button", { name: labels[instrument], exact: true }), instrument, profileDir, trial, transport));
+          result.phases.push(await phase(page, cdp, selected, `return-overview-from-${instrument}-warm`,
+            nav.getByRole("button", { name: "Overview", exact: true }), "overview", profileDir, trial, transport));
+        }
+      }
     }
     result.total_api_response_bytes = result.api_responses.reduce((sum, item) => sum + item.uncompressed_body_bytes, 0);
     assert.deepEqual(result.page_errors, [], "Browser page error");
-    assert.deepEqual(result.console_errors, [], "Browser console error");
     assert.deepEqual(result.unexpected_api_requests, [], "Unmocked API request");
-    assert.deepEqual(result.request_failures, [], "Browser request failure");
+    if (rejectChunk) {
+      assert.ok(result.request_failures.length && result.request_failures.every(request => casscfChunk.test(request.url)));
+      assert.ok(result.console_errors.every(message => /ERR_FAILED|SpecialistLoadError|could not load this analysis module/.test(message)), "Unexpected console error");
+    } else {
+      assert.deepEqual(result.console_errors, [], "Browser console error");
+      assert.deepEqual(result.request_failures, [], "Browser request failure");
+    }
     result.status = "passed";
   } catch (error) {
     result.status = "failed";
@@ -518,6 +620,7 @@ async function runTrial(browser, url, selected, trial, profileDir, correctnessMo
     }
     result.total_api_response_bytes = result.api_responses.reduce((sum, request) => sum + (request.uncompressed_body_bytes || 0), 0);
     if (cdp) await cdp.detach().catch(() => {});
+    chunk?.release();
     await context.close();
   }
   return result;
@@ -578,6 +681,7 @@ async function main() {
   assert.ok(fs.existsSync(path.join(webRoot, "src", "App.tsx")), "--root must point to the repository");
   const selected = args.cases.map(name => fixture(name, args["fixtures-dir"]));
   const casscfCases = selected.filter(item => item.hasCasscf);
+  if (args["specialist-checks"]) assert.ok(casscfCases.length, "Specialist checks need a CASSCF fixture");
   const variants = [];
   if (args["casscf-spectra"]) variants.push("casscf-spectra-after-multireference");
   if (args["casscf-deferred"]) variants.push(CASSCF_STATES_SPECTRA, CASSCF_AUDIT, CASSCF_NEVPT2);
@@ -598,6 +702,7 @@ async function main() {
   if (args["profile-dir"]) fs.mkdirSync(args["profile-dir"], { recursive: true });
   const dependencies = path.resolve(__dirname, "../node_modules");
   const { server, cacheDir } = await startServer(webRoot, args.dist, outputDirectory, dependencies);
+  const options = { startup: args.startup, warmSpecialists: args["warm-specialists"] };
   const report = {
     schema_version: 1, created_at: new Date().toISOString(), measurement_status: "preliminary",
     source_root: args.root, fixtures_dir: args["fixtures-dir"], output: args.out, trials_per_case: args.trials,
@@ -609,7 +714,9 @@ async function main() {
     viewport: { width: 1280, height: 900 }, cpu_profiling: Boolean(args["profile-dir"]), cpu_sampling_interval_us: 1000,
     host: { platform: process.platform, arch: process.arch, logical_cpus: os.cpus().length, node: process.version },
     scenario: "Real legacy complete payload or negotiated catalog/complete-section/object-field payloads, all pre-stringified; one parsed job per isolated context",
-    timing: "Browser capture-phase click to source-derived ready DOM plus two animation frames; bootstrap/navigation excluded",
+    timing: options.startup
+      ? "Cold startup uses browser navigation start to visible Workbench Home and enabled Load samples plus two animation frames; other phases use capture-phase click to ready DOM plus two frames"
+      : "Browser capture-phase click to source-derived ready DOM plus two animation frames; bootstrap/navigation excluded",
     limits: ["Shared Vite server/process and browser, fresh browser context per trial",
       args.dist ? "Vite preview serves prebuilt production assets; no warmup or sample exclusion is performed"
         : "First development trial can include Vite transforms; no warmup or sample exclusion is performed",
@@ -632,6 +739,17 @@ async function main() {
       response_body_bytes: Object.fromEntries(Object.entries(item.responses).map(([url, value]) => [url, value.bytes])) })),
     trials: [], summaries: [], correctness: []
   };
+  if (options.startup || options.warmSpecialists) {
+    report.optional_startup = options.startup;
+    report.optional_warm_specialists = options.warmSpecialists;
+    report.limits.push("Per-phase JavaScript bytes cover resources started and completed within the phase; modulepreloads are included");
+  }
+  if (options.startup) {
+    report.limits.push("Startup CDP snapshots span navigation; counters can reset if Chromium changes renderers");
+  }
+  if (options.warmSpecialists) {
+    report.limits.push("Warm specialist opens run after the original opens in the same page and job; loaded modules and data can be reused");
+  }
   let browser;
   try {
     browser = await chromium.launch({ channel: report.browser_channel, headless: true });
@@ -640,7 +758,7 @@ async function main() {
     // Round-robin order reduces contiguous case bias; preserve all samples.
     trialLoop: for (let trial = 1; trial <= args.trials; trial++) {
       for (const item of selected) {
-        const result = await runTrial(browser, url, item, trial, args["profile-dir"]);
+        const result = await runTrial(browser, url, item, trial, args["profile-dir"], null, options);
         report.trials.push(result);
         console.log(`${item.name} trial ${trial}: ${result.status}${result.error ? `: ${result.error.split("\n")[0]}` : ""}`);
         report.summaries = summaries(report.trials);
@@ -667,11 +785,19 @@ async function main() {
         if (result.status !== "passed") break;
       }
     }
+    if (args["specialist-checks"] && report.trials.every(item => item.status === "passed")) {
+      const item = fixture(casscfCases[0].fixtureName, args["fixtures-dir"], CASSCF_STATES_SPECTRA);
+      for (const mode of ["specialist-race", "specialist-failure"]) {
+        const result = await runTrial(browser, url, item, null, null, mode);
+        report.correctness.push(result);
+        console.log(`${mode}: ${result.status}${result.error ? `: ${result.error.split("\n")[0]}` : ""}`);
+      }
+    }
   } finally {
     if (browser) await browser.close();
     await server.close();
     report.summaries = summaries(report.trials);
-    const correctnessCount = args["casscf-correctness"] ? casscfCases.length : 0;
+    const correctnessCount = (args["casscf-correctness"] ? casscfCases.length : 0) + (args["specialist-checks"] ? 2 : 0);
     report.status = report.trials.length === args.trials * selected.length && report.trials.every(item => item.status === "passed")
       && report.correctness.length === correctnessCount && report.correctness.every(item => item.status === "passed") ? "passed" : "failed";
     fs.writeFileSync(args.out, JSON.stringify(report, null, 2));

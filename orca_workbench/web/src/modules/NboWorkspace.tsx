@@ -22,7 +22,7 @@ import {
   toNumber
 } from "./workbenchShared";
 import { downloadSvgElement } from "./workbenchSvgExport";
-import { getNboObject, isNboTable } from "../workbenchModules/moduleSelectors";
+import { getNboNpaRows, getNboObject, isNboTable } from "../workbenchModules/moduleSelectors";
 import type { TableDataset } from "../workbenchModules/types";
 import type {
   GeometryAtom,
@@ -598,14 +598,6 @@ function NboReadinessPanel({ cards }: { cards: ReturnType<typeof buildNboReadine
       </div>
     </section>
   );
-}
-
-export function getNboNpaRows(nbo: Record<string, unknown>) {
-  const overall = getArray(nbo.overall_npa_summary).filter(isPlainObject);
-  if (overall.length) {
-    return overall;
-  }
-  return getArray(nbo.npa_summary).filter(isPlainObject);
 }
 
 function nboClassColor(classKey: string) {

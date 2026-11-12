@@ -280,6 +280,11 @@ orca_workbench
 
 After a build, open `http://127.0.0.1:8765`.
 
+The server keeps a private copy of the frontend build it starts with so open
+pages can load analysis modules during a later rebuild. Restart the server to
+serve a new build. Use `orca_workbench --frontend-dir PATH` to start with a
+specific built frontend directory.
+
 ORCA Workbench is a parser-backed scientific workbench and data visualizer. It
 lets you open local ORCA `.out` / `.log` files or folders with native file
 dialogs, automatically parses the selected outputs, discovers the property

@@ -1,5 +1,6 @@
 import { Fragment, ReactNode, CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent as ReactSyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { markWorkbenchSnapshot } from "./workbenchModules/snapshotMemo";
+import { lazySpecialist } from "./workbenchModules/specialistWorkspace";
 import {
   DiscoveredFile,
   ExportOptions,
@@ -29,25 +30,10 @@ import { densityHasAnySidecarRole, densityHasSidecarRole, densitySidecarFile } f
 import { buildPopulationPoints, populationKindLabel, populationSchemeLabel, populationValueSign } from "./modules/PopulationShared";
 import { BondingWorkspace, buildBondOrderSources, countBondingWorkbenchPanels } from "./modules/BondingWorkspace";
 import { ChargeSpinWorkspace, MoleculeInlinePropertyScale, MoleculePropertyLegend, buildChargeSpinSchemes, chargeSpinColor, countChargeSpinWorkbenchPanels, moleculePropertyPaletteExport } from "./modules/ChargeSpinWorkspace";
-import { ElectrostaticsWorkspace } from "./modules/ElectrostaticsWorkspace";
-import { PopulationWorkspace } from "./modules/PopulationWorkspace";
-import { SpectraWorkspace } from "./modules/SpectraWorkspace";
-import { ScfWorkspace } from "./modules/ScfWorkspace";
-import { CalculationSetupWorkspace } from "./modules/SetupWorkspace";
 import { OverviewWorkspace } from "./modules/OverviewWorkspace";
-import { ConformerWorkspace } from "./modules/ConformerWorkspace";
-import { NboWorkspace, getNboNpaRows } from "./modules/NboWorkspace";
-import { OrbitalsWorkspace } from "./modules/OrbitalsWorkspace";
-import { EprWorkspace } from "./modules/EprWorkspace";
-import { CoupledClusterWorkspace } from "./modules/CoupledClusterWorkspace";
 import { ExcitedStatesWorkspace, TransitionOrbitalsWorkspace, countTransitionOrbitalWorkbenchPanels } from "./modules/ExcitedStatesWorkspace";
-import { SolvationWorkspace } from "./modules/SolvationWorkspace";
-import { MultiReferenceWorkspace, countCasscfWorkbenchPanels } from "./modules/MultiReferenceWorkspace";
-import { SurfaceScanWorkspace } from "./modules/SurfaceScanWorkspace";
-import { VibrationsWorkspace } from "./modules/VibrationsWorkspace";
-import { OptimizationWorkspace } from "./modules/OptimizationWorkspace";
+import { countCasscfWorkbenchPanels } from "./modules/casscfActiveOrbitals";
 import { DomainWorkspace, ExportsWorkspace, ProvenanceWorkspace, RawWorkspace, TablesWorkspace } from "./modules/DataWorkspaces";
-import { DensityWorkspace } from "./modules/DensityWorkspace";
 import { DomainEmpty, Metric, ModuleAuditDrawer, PropertyDataPane, SummaryField, TablePreview } from "./modules/ModulePanels";
 import { InspectorPanel, StageHeader, WorkbenchSidePanel, WorkspaceContent } from "./modules/WorkbenchShell";
 import { WorkbenchHome } from "./modules/WorkbenchHome";
@@ -401,6 +387,26 @@ import type {
 } from "./workbenchDomain";
 
 
+const specialistWorkspaces = {
+  electrostatics: lazySpecialist(() => import("./modules/ElectrostaticsWorkspace").then(module => module.ElectrostaticsWorkspace)),
+  populations: lazySpecialist(() => import("./modules/PopulationWorkspace").then(module => module.PopulationWorkspace)),
+  spectra: lazySpecialist(() => import("./modules/SpectraWorkspace").then(module => module.SpectraWorkspace)),
+  scf: lazySpecialist(() => import("./modules/ScfWorkspace").then(module => module.ScfWorkspace)),
+  setup: lazySpecialist(() => import("./modules/SetupWorkspace").then(module => module.CalculationSetupWorkspace)),
+  conformers: lazySpecialist(() => import("./modules/ConformerWorkspace").then(module => module.ConformerWorkspace)),
+  nbo: lazySpecialist(() => import("./modules/NboWorkspace").then(module => module.NboWorkspace)),
+  orbitals: lazySpecialist(() => import("./modules/OrbitalsWorkspace").then(module => module.OrbitalsWorkspace)),
+  epr: lazySpecialist(() => import("./modules/EprWorkspace").then(module => module.EprWorkspace)),
+  coupled: lazySpecialist(() => import("./modules/CoupledClusterWorkspace").then(module => module.CoupledClusterWorkspace)),
+  solvation: lazySpecialist(() => import("./modules/SolvationWorkspace").then(module => module.SolvationWorkspace)),
+  multireference: lazySpecialist(() => import("./modules/MultiReferenceWorkspace").then(module => module.MultiReferenceWorkspace)),
+  scan: lazySpecialist(() => import("./modules/SurfaceScanWorkspace").then(module => module.SurfaceScanWorkspace)),
+  vibrations: lazySpecialist(() => import("./modules/VibrationsWorkspace").then(module => module.VibrationsWorkspace)),
+  optimization: lazySpecialist(() => import("./modules/OptimizationWorkspace").then(module => module.OptimizationWorkspace)),
+  density: lazySpecialist(() => import("./modules/DensityWorkspace").then(module => module.DensityWorkspace)),
+};
+const specialistPreloads: Partial<Record<WorkspaceView, { preload: () => void }>> = specialistWorkspaces;
+
 const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
   renderOverview: ({ job, properties, visibleKeys, tables, domains, plugins, onNavigate, ensureProperties }) => (
     <OverviewWorkspace
@@ -415,19 +421,19 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
     />
   ),
   renderSetup: ({ job, properties, visibleKeys, tables }) => (
-    <CalculationSetupWorkspace job={job} properties={properties} visibleKeys={visibleKeys} tables={tables} />
+    <specialistWorkspaces.setup job={job} properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
   renderScf: ({ properties, visibleKeys, tables }) => (
-    <ScfWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} />
+    <specialistWorkspaces.scf properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
   renderSpectra: ({ tables, properties, visibleKeys, ensureProperties }) => (
-    <SpectraWorkspace tables={tables} properties={properties} visibleKeys={visibleKeys} ensureProperties={ensureProperties} />
+    <specialistWorkspaces.spectra tables={tables} properties={properties} visibleKeys={visibleKeys} ensureProperties={ensureProperties} />
   ),
   renderOrbitals: ({ tables, properties, job }) => (
-    <OrbitalsWorkspace tables={tables} properties={properties} summary={job?.summary ?? null} job={job} />
+    <specialistWorkspaces.orbitals tables={tables} properties={properties} summary={job?.summary ?? null} job={job} />
   ),
   renderNbo: ({ properties, visibleKeys, tables }) => (
-    <NboWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} />
+    <specialistWorkspaces.nbo properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
   renderGeometry: ({ job, tables, properties, visibleKeys }) => (
     <GeometryWorkspace job={job as WorkbenchJob} tables={tables} properties={properties} visibleKeys={visibleKeys} />
@@ -439,13 +445,13 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
     <ChargeSpinWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} buildMoleculeBonds={buildGeometryBonds} />
   ),
   renderElectrostatics: ({ properties, visibleKeys, tables }) => (
-    <ElectrostaticsWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} buildMoleculeBonds={buildGeometryBonds} />
+    <specialistWorkspaces.electrostatics properties={properties} visibleKeys={visibleKeys} tables={tables} buildMoleculeBonds={buildGeometryBonds} />
   ),
   renderSolvation: ({ properties, visibleKeys, tables }) => (
-    <SolvationWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} />
+    <specialistWorkspaces.solvation properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
   renderOptimization: ({ tables, properties, visibleKeys }) => (
-    <OptimizationWorkspace
+    <specialistWorkspaces.optimization
       tables={tables}
       properties={properties}
       visibleKeys={visibleKeys}
@@ -454,10 +460,10 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
     />
   ),
   renderConformers: ({ properties, visibleKeys, tables, job }) => (
-    <ConformerWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} job={job} />
+    <specialistWorkspaces.conformers properties={properties} visibleKeys={visibleKeys} tables={tables} job={job} />
   ),
   renderScan: ({ properties, visibleKeys, tables }) => (
-    <SurfaceScanWorkspace
+    <specialistWorkspaces.scan
       properties={properties}
       visibleKeys={visibleKeys}
       tables={tables}
@@ -465,13 +471,13 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
     />
   ),
   renderPopulations: ({ tables, properties, visibleKeys, job }) => (
-    <PopulationWorkspace job={job} tables={tables} properties={properties} visibleKeys={visibleKeys} buildMoleculeBonds={buildGeometryBonds} />
+    <specialistWorkspaces.populations job={job} tables={tables} properties={properties} visibleKeys={visibleKeys} buildMoleculeBonds={buildGeometryBonds} />
   ),
   renderDensity: ({ properties, visibleKeys, tables, job }) => (
-    <DensityWorkspace jobId={job?.id} properties={properties} visibleKeys={visibleKeys} tables={tables} buildMoleculeBonds={buildGeometryBonds} />
+    <specialistWorkspaces.density jobId={job?.id} properties={properties} visibleKeys={visibleKeys} tables={tables} buildMoleculeBonds={buildGeometryBonds} />
   ),
   renderVibrations: ({ properties, visibleKeys, tables }) => (
-    <VibrationsWorkspace
+    <specialistWorkspaces.vibrations
       properties={properties}
       visibleKeys={visibleKeys}
       tables={tables}
@@ -485,13 +491,13 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
     <TransitionOrbitalsWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
   renderMultireference: ({ tables, properties, visibleKeys }) => (
-    <MultiReferenceWorkspace tables={tables} properties={properties} visibleKeys={visibleKeys} />
+    <specialistWorkspaces.multireference tables={tables} properties={properties} visibleKeys={visibleKeys} />
   ),
   renderCoupled: ({ properties, visibleKeys, tables }) => (
-    <CoupledClusterWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} />
+    <specialistWorkspaces.coupled properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
   renderEpr: ({ properties, visibleKeys, tables }) => (
-    <EprWorkspace properties={properties} visibleKeys={visibleKeys} tables={tables} />
+    <specialistWorkspaces.epr properties={properties} visibleKeys={visibleKeys} tables={tables} />
   ),
   renderTables: ({ tables, properties, visibleKeys, tableSource }) => <TablesWorkspace tables={tables}
     catalog={properties?.catalog} visibleKeys={visibleKeys} source={tableSource} />,
@@ -769,6 +775,11 @@ function App() {
   );
   const activeDomain = domains.find((domain) => domain.id === activeView) ?? domains[0];
   const activePlugin = WORKBENCH_MODULE_PLUGINS.find(plugin => plugin.id === activeView);
+  useEffect(() => {
+    if (activeView === "density" || viewJob?.status === "parsed") {
+      specialistPreloads[activeView]?.preload?.();
+    }
+  }, [activeView, viewJob?.status]);
   const dataState = activePlugin ? moduleDataState(activePlugin, {job: viewJob, properties, visibleKeys, tables})
     : {keys: properties?.property_keys ?? [], fields: undefined, ready: !session || session.has(properties?.property_keys ?? [])};
   const scopeRequest = JSON.stringify([activeView, dataState.keys, dataState.fields]);

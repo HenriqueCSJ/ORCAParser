@@ -8,15 +8,17 @@ current session; private calculation snapshots back bounded idle result residenc
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict, replace
 import argparse
 import json
 from pathlib import Path
+from shutil import copytree
 import subprocess
 import sys
 import threading
 import weakref
+from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Any
 from uuid import uuid4
@@ -451,7 +453,8 @@ class WorkbenchStore:
 
 
 def create_app(*, process_limits=None, minimum_source_bytes=3 * 1024**2, temporary_root=None,
-               result_archive_root=None, result_memory_bytes=256 * 1024**2, archive_results=True) -> FastAPI:
+               result_archive_root=None, result_memory_bytes=256 * 1024**2, archive_results=True,
+               frontend_dir: Path | None = None) -> FastAPI:
     """Build the FastAPI application."""
 
     @asynccontextmanager
@@ -756,7 +759,7 @@ def create_app(*, process_limits=None, minimum_source_bytes=3 * 1024**2, tempora
             options=request_payload,
         )
 
-    _mount_frontend(app)
+    _mount_frontend(app, frontend_dir)
     return app
 
 
@@ -1016,10 +1019,30 @@ def _json_preview_to_object(text: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {"preview": value}
 
 
-def _mount_frontend(app: FastAPI) -> None:
-    """Serve the built Vite app when ``web/dist`` exists."""
+_DEFAULT_FRONTEND_DIR = Path(__file__).resolve().parent / "web" / "dist"
 
-    web_dist = Path(__file__).resolve().parent / "web" / "dist"
+
+@contextmanager
+def _frontend_snapshot(source: Path):
+    """Keep the server's entry HTML and deferred chunks together for its lifetime."""
+    index = source / "index.html"
+    if not index.is_file():
+        yield source
+        return
+
+    expected_entry = index.read_bytes()
+    with TemporaryDirectory(prefix="orca-workbench-frontend-") as root:
+        snapshot = Path(root) / "dist"
+        copytree(source, snapshot)
+        if (snapshot / "index.html").read_bytes() != expected_entry or index.read_bytes() != expected_entry:
+            raise RuntimeError("The Workbench frontend changed during startup. Retry after the build finishes.")
+        yield snapshot
+
+
+def _mount_frontend(app: FastAPI, web_dist: Path | None = None) -> None:
+    """Serve a Vite build from the selected directory."""
+
+    web_dist = _DEFAULT_FRONTEND_DIR if web_dist is None else web_dist
     index = web_dist / "index.html"
     assets = web_dist / "assets"
     if not index.exists():
@@ -1049,9 +1072,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--parse-reserve-mib", type=int, default=1024, help="System memory headroom kept available in MiB.")
     parser.add_argument("--result-memory-mib", type=int, default=256, help="Idle calculation value allowance in MiB; active requests may exceed it.")
     parser.add_argument("--result-archive-dir", type=Path, help="Private calculation snapshot directory for this session.")
+    parser.add_argument("--frontend-dir", type=Path, help="Directory containing a built Workbench frontend.")
     args = parser.parse_args(argv)
     if args.result_memory_mib < 0:
         parser.error("The result memory allowance cannot be negative.")
+    if args.frontend_dir is not None and not (args.frontend_dir / "index.html").is_file():
+        parser.error("The frontend directory must contain index.html.")
     try:
         limits = ProcessLimits(max_workers=args.parse_workers, memory_budget_bytes=args.parse_memory_mib * 1024**2,
                                system_reserve_bytes=args.parse_reserve_mib * 1024**2)
@@ -1060,12 +1086,13 @@ def main(argv: list[str] | None = None) -> None:
 
     import uvicorn
 
-    uvicorn.run(
-        create_app(process_limits=limits, result_memory_bytes=args.result_memory_mib * 1024**2,
-                   result_archive_root=args.result_archive_dir),
-        host=args.host,
-        port=args.port,
-    )
+    with _frontend_snapshot(args.frontend_dir or _DEFAULT_FRONTEND_DIR) as frontend_dir:
+        uvicorn.run(
+            create_app(process_limits=limits, result_memory_bytes=args.result_memory_mib * 1024**2,
+                       result_archive_root=args.result_archive_dir, frontend_dir=frontend_dir),
+            host=args.host,
+            port=args.port,
+        )
 
 
 if __name__ == "__main__":

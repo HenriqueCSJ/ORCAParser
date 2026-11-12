@@ -53,6 +53,7 @@ async function main() {
     await page.getByRole("button", { name: "Orbitals", exact: true }).click();
     const workspace = page.locator(".orbitals-workspace");
     const sourceSelect = page.getByLabel("Orbital source / block", { exact: true });
+    await sourceSelect.waitFor();
     const options = await sourceSelect.locator("option").evaluateAll(rows => rows.map(row => ({ value: row.value, label: row.textContent })));
     assert.equal(options.length, 3, "Every nested repeated orbital table must be selectable");
     const source0 = options.find(row => row.label.includes("block_index=0")).value;

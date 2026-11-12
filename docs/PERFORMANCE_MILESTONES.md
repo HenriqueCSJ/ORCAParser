@@ -1243,6 +1243,75 @@ Private evidence in the existing performance directory: `casscf-production-quiet
 `casscf-production-{models,ui,audit-race}.txt` and isolated production builds.
 Local checkpoint: `checkpoint/performance-casscf-disclosure-20261112`.
 
+## Specialist code on demand and Workbench startup
+
+Sixteen built-in specialist views load their renderers on first selection.
+The selected view begins loading code alongside its scoped data. Preload and
+render share one request and one module instance for the page. Loaded code
+stores only the renderer. The mounted view receives the current job and
+revision through the existing workspace, so late completion cannot select a
+different instrument or publish old job data. A load failure leaves navigation
+usable and offers a Workbench reload from the affected view.
+
+The registry still owns discovery, ordering, labels and availability. Shared
+CASSCF orbital/count and NBO population selectors stay available without their
+renderers. Home, Overview and the shared geometry/data components are available
+at startup. The initial prototype used Suspense and added a visible reveal
+delay on first open. The final loader publishes module readiness directly to
+the mounted component. The prototype runs remain separate from the comparison.
+
+The normal Python launcher copies its selected frontend build for the lifetime
+of the process. Existing pages can load old chunks while the original build
+directory is replaced. New processes can use a completed build with
+`--frontend-dir`. This private copy occurs at server startup, outside browser
+navigation timing. The build retains Vite's ordinary clean output and package
+layout.
+
+The quiet browser control compares `f996e46` and the final production build in
+four before/after/after/before blocks. All 60 isolated contexts passed, with 30
+cold startups per build and ten first/warm runs per real fixture per build.
+Startup measures navigation to actionable Home plus two animation frames.
+The replay uses loopback Vite preview and pre-serialized real D: data. The
+browser clock excludes launcher, live API and parser startup.
+
+| Path | Median before / after |
+| --- | --- |
+| Cold Home | 286.40 / 154.20 ms (46.2% lower) |
+| Initial JS, decoded | 2,072,797 / 1,152,420 bytes (44.4% lower) |
+| Initial JS, preview-encoded | 588,744 / 328,595 bytes |
+| JS heap at Home | 3.74 / 3.58 MiB |
+| First CASSCF States | 124.95 / 129.35 ms |
+| First TDDFT Spectra | 111.65 / 111.90 ms |
+| First frequency Vibrations after Spectra | 64.40 / 66.95 ms |
+
+Navigation through Home, Overview and the first specialist sums to 477.60 /
+357.10 ms for CASSCF, 473.40 / 339.55 ms for TDDFT and 442.70 / 308.20 ms for
+frequencies (medians of per-context sums). First opens download their chunks.
+The warm opens download zero JavaScript and remain within 2.1 ms of baseline
+medians. Resource byte counts are from the browser. Heap values are snapshots
+at ready Home with uncontrolled garbage collection. All property revisions,
+member lists and response body sizes matched across both builds.
+
+TypeScript, production build, 27 model suites, 20 browser suites and 69 focused
+Python tests passed. Real shared models reproduce 27 fingerprints and 78
+scoped checks. The production race replay holds the CASSCF chunk while its data
+arrives, opens Spectra and releases the chunk. Spectra stays active and returning
+to CASSCF reuses the single code request. A separate forced chunk failure shows
+the reload action and permits switching to Spectra. CASSCF exports and retained
+controls match the previous checkpoint. The launcher tests preserve old assets
+after source build replacement and reject an entry change during copying.
+One separate FastAPI smoke served the real Home and deferred CASSCF chunk
+byte-for-byte from the private copy. Copying that build took 325.9 ms in that
+single run. The browser comparison starts after serving is ready.
+Orbitals and Conformers tests now wait for their loaded controls before counting
+rows. Initial failures and the slower Suspense prototype are retained privately.
+
+Evidence: `startup-specialists-quiet-*.json`,
+`startup-specialists-quiet-comparison.json`, `startup-specialists-correctness-release.json`,
+`startup-specialists-ui-release.txt`, `startup-specialists-models-final.txt` and
+`startup-specialists-server-tests-final.txt` in the existing performance
+directory. Local checkpoint: `checkpoint/performance-specialist-startup-20261112`.
+
 ## Next milestones
 
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
@@ -1263,7 +1332,9 @@ Local checkpoint: `checkpoint/performance-casscf-disclosure-20261112`.
    cancellation and safe inline interruption remain unfinished.
 7. Shared worker services for costly browser analysis/search/sort, virtualized
    rendering and retained/paused scene resources, guided by measured traces.
-8. Lazy specialist/plugin code and version-aware static asset caching.
+8. Sixteen specialist renderers are lazy and the local launcher pins its
+   frontend build. Initial shared bundle size and version-aware static asset
+   caching remain open for further controls.
 
 Preserve scientific data, source/block/root/spin/atom identity, units, precision,
 complete exports and existing output reservations at every stage. Test source

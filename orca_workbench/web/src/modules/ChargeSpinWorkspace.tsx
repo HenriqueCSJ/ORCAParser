@@ -26,7 +26,6 @@ import type {
   MoleculeRepresentationMode,
   ProvenanceAuditStatus
 } from "../workbenchDomain";
-import { getNboNpaRows } from "./NboWorkspace";
 import { DomainWorkspace } from "./DataWorkspaces";
 import { DomainEmpty, ModuleAuditDrawer, TablePreview } from "./ModulePanels";
 import { densityHasAnySidecarRole, densityHasSidecarRole, densitySidecarFile } from "./DensitySidecars";
@@ -73,6 +72,7 @@ import {
 import { downloadSvgElement } from "./workbenchSvgExport";
 import { pearsonCorrelation, rankValues } from "./workbenchStats";
 import {
+  getNboNpaRows,
   getNboObject,
   getPopulationColumns,
   getScfObject,

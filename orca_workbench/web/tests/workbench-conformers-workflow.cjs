@@ -39,6 +39,7 @@ async function main() {
     await page.goto(process.env.WORKBENCH_URL || "http://127.0.0.1:8766/");
     await page.getByRole("button", { name: "Load samples", exact: true }).click();
     await page.getByRole("button", { name: "Conformers", exact: true }).click();
+    await page.locator(".conformer-ranked-row").first().waitFor();
   }
   async function protocol() {
     const drawer = page.locator("details").filter({ has: page.getByText("Conformer method notes and exports", { exact: true }) });

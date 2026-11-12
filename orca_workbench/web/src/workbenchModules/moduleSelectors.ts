@@ -2,6 +2,7 @@ import type { PropertiesResponse, WorkbenchJob } from "../api";
 import {
   collectColumns,
   formatPropertyTitle,
+  getArray,
   isPlainObject
 } from "../modules/workbenchShared";
 import {
@@ -36,6 +37,11 @@ export function getCasscfObject(properties: PropertiesResponse | null) {
 
 export function getTddftObject(properties: PropertiesResponse | null) {
   return getPropertyObject(properties, "tddft");
+}
+
+export function getNboNpaRows(nbo: Record<string, unknown>) {
+  const overall = getArray(nbo.overall_npa_summary).filter(isPlainObject);
+  return overall.length ? overall : getArray(nbo.npa_summary).filter(isPlainObject);
 }
 
 export function getNboObject(properties: PropertiesResponse | null) {

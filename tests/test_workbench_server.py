@@ -1,7 +1,52 @@
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 
+import pytest
+
 from orca_workbench.server import StoredJob, _parsed_property_payload, create_app
+
+
+def test_frontend_snapshot_keeps_deferred_assets_across_source_rebuild(tmp_path):
+    from orca_workbench.server import _frontend_snapshot
+
+    source = tmp_path / "dist"
+    assets = source / "assets"
+    assets.mkdir(parents=True)
+    index = source / "index.html"
+    index.write_text("first release", encoding="utf-8")
+    previous_chunk = assets / "SpectraWorkspace-first.js"
+    previous_chunk.write_text("first deferred module", encoding="utf-8")
+
+    with _frontend_snapshot(source) as first:
+        with TestClient(create_app(frontend_dir=first)) as original:
+            assert original.get("/").text == "first release"
+            previous_chunk.unlink()
+            index.write_text("second release", encoding="utf-8")
+            (assets / "SpectraWorkspace-second.js").write_text("second deferred module", encoding="utf-8")
+
+            assert original.get("/").text == "first release"
+            assert original.get("/assets/SpectraWorkspace-first.js").text == "first deferred module"
+            with _frontend_snapshot(source) as second:
+                with TestClient(create_app(frontend_dir=second)) as next_server:
+                    assert next_server.get("/").text == "second release"
+                    assert next_server.get("/assets/SpectraWorkspace-second.js").text == "second deferred module"
+    assert not first.exists() and not second.exists()
+
+
+def test_frontend_snapshot_rejects_entry_change_during_copy(monkeypatch, tmp_path):
+    from orca_workbench import server
+
+    index = tmp_path / "index.html"
+    index.write_text("first release", encoding="utf-8")
+    copy = server.copytree
+
+    def replace_after_copy(source, target):
+        copy(source, target)
+        index.write_text("second release", encoding="utf-8")
+
+    monkeypatch.setattr(server, "copytree", replace_after_copy)
+    with pytest.raises(RuntimeError, match="frontend changed during startup"), server._frontend_snapshot(tmp_path):
+        pytest.fail("A mixed frontend release was accepted")
 
 
 def test_batch_records_unexpected_job_failure_and_continues(monkeypatch, tmp_path):
