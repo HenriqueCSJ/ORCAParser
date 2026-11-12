@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -99,6 +100,40 @@ def test_collect_warnings_finds_parse_errors_and_nested_warnings():
 
     assert "nbo_parse_error: bad NBO block" in warnings
     assert "tddft.trajectory.warnings: root following ambiguity" in warnings
+
+
+def test_collect_warnings_preserves_indices_payloads_and_limits_in_numeric_rows():
+    class WarningFloat(float, Mapping):
+        def __iter__(self):
+            return iter(("warning",))
+
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, key):
+            if key == "warning":
+                return "nested plugin warning"
+            raise KeyError(key)
+
+    data = {
+        "first_parse_error": None,
+        "matrix": [[-0.0, None, False, 7, (123.0, WarningFloat(1.0))]],
+        "threshold_warning": 0,
+        "warnings": ["same", "same", {"warning": "nested"}],
+        "parse_warnings": False,
+    }
+    expected = [
+        "first_parse_error: None",
+        "matrix.0.4.1.warning: nested plugin warning",
+        "threshold_warning: 0",
+        "warnings: same",
+        "warnings: same",
+        "warnings: {'warning': 'nested'}",
+        "warnings.2.warning: nested",
+    ]
+    assert collect_warnings(data) == expected
+    for limit in range(-1, len(expected) + 2):
+        assert collect_warnings(data, limit=limit) == expected[:max(0, limit)]
 
 
 def test_workbench_exports_share_collision_safe_names_across_all_formats(tmp_path):

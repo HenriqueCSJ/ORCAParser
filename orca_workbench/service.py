@@ -16,11 +16,12 @@ the existing output writers.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 import copy
 import json
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable
 
 from orca_parser import ORCAParser
 from orca_parser.output_paths import build_output_stems, reserve_output_stem
@@ -761,6 +762,11 @@ def _collect_warning_values(
         for index, child in enumerate(value):
             if len(warnings) >= limit:
                 return
+            # Dense scientific arrays contain builtin numbers and nulls.
+            # Exact types preserve the mapping fallback for plugin objects.
+            child_type = type(child)
+            if child_type is float or child_type is int or child_type is bool or child is None:
+                continue
             if isinstance(child, (Mapping, list, tuple)):
                 _collect_warning_values(child, warnings, path=(*path, str(index)), limit=limit)
 

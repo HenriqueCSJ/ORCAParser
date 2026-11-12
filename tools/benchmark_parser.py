@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack
+from dataclasses import asdict
 import gc
 import hashlib
 import json
@@ -46,6 +47,7 @@ def main():
         path = Path(name)
         row = {"path": str(path), "bytes": path.stat().st_size, "samples": []}
         expected = None
+        expected_supporting = None
         for repeat in range(args.repeats):
             gc.collect()
             before = path.stat()
@@ -99,12 +101,20 @@ def main():
             if expected is not None and fingerprint != expected:
                 raise AssertionError("Unstable canonical parser data")
             expected = fingerprint
+            supporting = json.dumps({"warnings": result.warnings, "provenance": result.provenance_text,
+                                     "summary": asdict(result.summary)}, sort_keys=True, default=str).encode()
+            supporting_fingerprint = hashlib.sha256(supporting).hexdigest()
+            if expected_supporting is not None and supporting_fingerprint != expected_supporting:
+                raise AssertionError("Unstable Workbench warnings, provenance or summary")
+            expected_supporting = supporting_fingerprint
+            row["warning_count"] = len(result.warnings)
             row["samples"].append(sample)
             result.parser.release_source_lines()
             del canonical, result
             print(json.dumps({"file": path.name, "sample": repeat + 1, "seconds": round(elapsed, 3),
                 "provenance_prepare_ms": round(times.get("build_provenance_text", 0) * 1000, 3)}), flush=True)
-        row.update(canonical_data_digest=expected, median_seconds=statistics.median(sample["seconds"] for sample in row["samples"]))
+        row.update(canonical_data_digest=expected, supporting_output_digest=expected_supporting,
+                   median_seconds=statistics.median(sample["seconds"] for sample in row["samples"]))
         report["results"].append(row)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")

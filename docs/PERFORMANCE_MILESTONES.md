@@ -1362,11 +1362,56 @@ Workbench regression suite finished with 576 passed and one existing Windows
 link-privilege skip (`mo-stream-regressions.txt`). Local checkpoint:
 `checkpoint/performance-mo-stream-20261112`.
 
+## Warning collection for dense numerical results
+
+The shared Workbench warning collector skips exact builtin numbers, booleans
+and null values while traversing sequences. Other values still go through the
+same mapping and container checks. Mapping keys still determine whether a
+numeric value itself is a warning. Warning paths, traversal order, repeated
+messages, formatting and limits retain their existing semantics. Inline and
+isolated extraction continue to use one collector.
+
+The parser benchmark now verifies the ordered warning list, provenance text and
+summary alongside complete parser data. These comparisons happen after timing
+and memory measurement. The tracked regression puts a custom Mapping that is
+also a float subclass after ordinary numeric cells. It checks exact paths,
+numeric warning payloads, repeated messages and truncation at each limit.
+
+Fresh Windows processes compare `9c5ee94` with this change. Three alternating
+pairs parse the 135 MB AsC output, and two pairs each parse the real TDDFT,
+CASSCF and STEOM controls from D:. All 18 runs match complete canonical data,
+warning list, summary and provenance by source. TDDFT retains two warnings
+and STEOM retains eleven. Exports are disabled.
+
+| Real output | Complete service time before / after | Warning collection before / after |
+| --- | --- | --- |
+| AsC | 69.16 / 62.79 s (9.2% lower) | 7.048 / 1.648 s (76.6% lower) |
+| RDB TDDFT | 8.77 / 8.19 s | 1.185 / 0.399 s |
+| Neutral HHol CASSCF | 13.20 / 12.53 s | 1.119 / 0.328 s |
+| F3CNO STEOM | 1.43 / 1.31 s | 0.143 / 0.054 s |
+
+AsC peak working-set medians are 654.80 and 654.77 MiB. The other cases also
+show only small peak variations. Readings are process high-water marks through
+parse return. File caches and host scheduling are uncontrolled. The AsC wall
+samples are 69.16 / 73.48 / 58.46 s before and 62.99 / 62.79 / 53.06 s after.
+The workbench timings cover the single-file parsing service with a fresh
+parser and include warning collection. Browser and warm-cache behavior have
+separate controls.
+
+Private evidence: `warnings-comparison.json`, `warnings-paired.py` and the
+individual sample reports in the existing performance directory.
+Three real parses overlapped at the warning collector, including two opens of
+the same STEOM file. The complete and supporting payloads match the serial
+references (`warnings-real-race.json`). The focused Workbench, wavefunction API
+and coupled-cluster suite finished with 293 passed and one existing Windows
+link-privilege skip (`warnings-regressions.txt`). Local checkpoint:
+`checkpoint/performance-warning-scan-20261112`.
+
 ## Next milestones
 
-3. MO page assembly reduces large-file temporary memory. The AsC complete
-   time remains near 75 s. Its warning collection scans the dense numeric
-   payload, and merits a separate timed change.
+3. MO page assembly reduces large-file temporary memory. The shared collector
+   reduces post-parse warning work over dense numeric payloads. Additional
+   CPU work remains inside MO row parsing and other large-file parser scans.
 4. 4B3A named spectra, 4B3B global table paging and 4B3C complete object members
    are verified for correctness and transfer behavior. The production
    disclosure replay verifies the CASSCF paths above against `06f2ebd`.
