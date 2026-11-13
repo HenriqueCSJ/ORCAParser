@@ -15,12 +15,13 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
 
 (async () => {
   const { createServer } = await import("vite");
+  const viteCache = "node_modules/.vite-volume-generation-test";
   const html = `<!doctype html><html><head><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module">
-  import React from '/node_modules/.vite/deps/react.js'; import ReactDOM from '/node_modules/.vite/deps/react-dom_client.js';
+  import React from '/${viteCache}/deps/react.js'; import ReactDOM from '/${viteCache}/deps/react-dom_client.js';
   import {VolumeWorkspace} from '/src/modules/VolumeWorkspace.tsx'; import '/src/styles.css'; import '/src/workbenchTheme.css';
-  function Fixture(){const [job,setJob]=React.useState('A'),[mount,setMount]=React.useState(0); return React.createElement('div',{className:'analysis-stage',style:{height:'100vh'}},React.createElement('button',{onClick:()=>setJob('B')},'Switch fixture job'),React.createElement('button',{onClick:()=>setJob(null)},'Clear fixture job'),React.createElement('button',{onClick:()=>{setJob(null);setMount(value=>value+1)}},'New empty fixture workspace'),React.createElement(VolumeWorkspace,{key:mount,jobId:job}));}
+  function Fixture(){const [job,setJob]=React.useState('A'),[mount,setMount]=React.useState(0); return React.createElement('div',{className:'analysis-stage',style:{height:'100vh'}},React.createElement('button',{onClick:()=>setJob('B')},'Switch fixture job'),React.createElement('button',{onClick:()=>setJob('A')},'Reset fixture to printed job'),React.createElement('button',{onClick:()=>setJob('C')},'Unique printed fixture'),React.createElement('button',{onClick:()=>setJob('D')},'Unique saved fixture'),React.createElement('button',{onClick:()=>setJob('E')},'Orbital-only printed fixture'),React.createElement('button',{onClick:()=>setJob(null)},'Clear fixture job'),React.createElement('button',{onClick:()=>{setJob(null);setMount(value=>value+1)}},'New empty fixture workspace'),React.createElement(VolumeWorkspace,{key:mount,jobId:job}));}
   ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Fixture));</script></body></html>`;
-  const server = await createServer({ root: webRoot, optimizeDeps: { include: ["react", "react-dom/client", "three"] }, server: { host: "127.0.0.1", port: 0 }, plugins: [{ name: "generation-test", configureServer(server) { server.middlewares.use((req, res, next) => { if (req.url !== "/__generation") return next(); res.setHeader("Content-Type", "text/html"); server.transformIndexHtml(req.url, html).then(value => res.end(value)); }); } }] });
+  const server = await createServer({ root: webRoot, cacheDir: viteCache, optimizeDeps: { include: ["react", "react-dom/client", "three"] }, server: { host: "127.0.0.1", port: 0 }, plugins: [{ name: "generation-test", configureServer(server) { server.middlewares.use((req, res, next) => { if (req.url !== "/__generation") return next(); res.setHeader("Content-Type", "text/html"); server.transformIndexHtml(req.url, html).then(value => res.end(value)); }); } }] });
   await server.listen();
   const browser = await chromium.launch({ channel: "msedge", headless: true });
   try {
@@ -28,15 +29,25 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     const page = await browser.newPage({ viewport: { width: 1500, height: 1150 } }), errors = [], requests = [], deletions = [];
     page.on("pageerror", error => errors.push(error.message));
     const tasks = new Map(); let sequence = 0, deferredPost = null, delayNextPost = false, loads = 0;
-    const nativeRequests = [], installations = [];
+    const nativeRequests = [], installations = [], nativeToolReads = [];
     let deferredNative = null, delayNative = true, failNative = false;
     const nativeTool = { id: "orca611", label: "ORCA 6.1.1", version: "6.1.1", transport: "wsl" };
     const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     await page.route("**/api/**", async route => {
       const request = route.request(), pathname = new URL(request.url()).pathname;
-      if (/\/jobs\/[^/]+\/wavefunctions$/.test(pathname)) return json(route, { job_id: pathname.split("/")[3], sources: pathname.includes("/B/") ? [] : [source, { ...source, mo_block_id: "mo-block-3", reference_type: "ROHF", available_kinds: ["electron-density", "orbital"], diagnostics: ["Spin-density reconstruction is unavailable for restricted open-shell printed occupations."] }, incompleteSource], diagnostics: pathname.includes("/B/") ? ["PrintBasis and PrintMOs are required."] : [] });
+      if (/\/jobs\/[^/]+\/wavefunctions$/.test(pathname)) {
+        const jobId = pathname.split("/")[3];
+        const printed = jobId === "A" ? [source, { ...source, mo_block_id: "mo-block-3", reference_type: "ROHF",
+          available_kinds: ["electron-density", "orbital"], diagnostics: ["Spin-density reconstruction is unavailable for restricted open-shell printed occupations."] }, incompleteSource]
+          : jobId === "C" ? [source, incompleteSource]
+          : jobId === "E" ? [{ ...source, available_kinds: ["orbital"] }] : [];
+        return json(route, { job_id: jobId, sources: printed, diagnostics: printed.length ? [] : ["PrintBasis and PrintMOs are required."] });
+      }
       if (pathname === "/api/native-tools") {
-        if (request.method() === "GET") return json(route, { tools: [nativeTool], diagnostics: [] });
+        if (request.method() === "GET") {
+          nativeToolReads.push(pathname);
+          return json(route, { tools: [nativeTool], diagnostics: [] });
+        }
         const body = request.postDataJSON(); installations.push(body);
         if (body.directory === "missing") return json(route, { detail: "No ORCA tools were found in this directory." }, 422);
         return json(route, { tool: { ...nativeTool, id: "custom-orca", label: "User ORCA installation" } });
@@ -45,7 +56,9 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
         assert.equal(request.method(), "POST");
         const body = request.postDataJSON(); nativeRequests.push(body);
         if (failNative) { failNative = false; return json(route, { detail: "The saved orbital file could not be read; select its matching ORCA version." }, 422); }
-        const response = { job_id: pathname.split("/")[3], source_route: "saved", toolchain_id: body.toolchain_id || nativeTool.id, sources: nativeSources, diagnostics: [] };
+        const jobId = pathname.split("/")[3];
+        const response = { job_id: jobId, source_route: "saved", toolchain_id: body.toolchain_id || nativeTool.id,
+          sources: jobId === "D" ? nativeSources.slice(0, 2) : nativeSources, diagnostics: [] };
         if (delayNative) { delayNative = false; deferredNative = () => json(route, response).catch(() => {}); return; }
         return json(route, response);
       }
@@ -76,6 +89,79 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     assert.equal(await workspace.getByRole("button", { name: "Generate from output", exact: true }).getAttribute("aria-pressed"), "true", "a fresh workspace with a parsed job starts with generation");
     await workspace.getByRole("button", { name: "2D section", exact: true }).click(); await sources();
     const generate = controls.getByRole("button", { name: "Generate field", exact: true });
+    const sourceRoute = controls.getByLabel("Wavefunction source", { exact: true });
+    const automatic = () => sourceRoute.locator("option:checked").innerText();
+    const property = controls.getByLabel("Generated field property", { exact: true });
+    const printedBlock = controls.getByLabel("Printed MO block", { exact: true });
+    const findSaved = controls.getByRole("button", { name: "Find saved sources", exact: true });
+    assert.equal(await sourceRoute.inputValue(), "auto");
+    assert.equal(await automatic(), "Automatic");
+    await printedBlock.waitFor();
+    assert.equal(await printedBlock.inputValue(), "", "Competing printed choices must remain unselected");
+    await findSaved.waitFor();
+    assert.equal(nativeToolReads.length, 0);
+    assert.equal(nativeRequests.length, 0);
+    assert.equal(requests.length, 0);
+
+    await page.getByRole("button", { name: "Unique printed fixture", exact: true }).click();
+    await property.waitFor();
+    assert.equal(await automatic(), "Automatic");
+    assert.equal(await property.inputValue(), "electron-density");
+    assert.equal(await printedBlock.inputValue(), "mo-block-2");
+    assert.ok(await generate.isEnabled());
+    assert.equal(nativeToolReads.length, 0, "Unique printed mode must not start native discovery");
+    assert.equal(nativeRequests.length, 0);
+    assert.equal(requests.length, 0, "Automatically selecting a source never generates a field");
+    const gridSettings = controls.getByText("Grid settings", { exact: true });
+    await gridSettings.waitFor();
+    assert.equal(await gridSettings.evaluate(node => node.parentElement.hasAttribute("open")), false);
+    assert.equal(await controls.getByRole("group", { name: "Generation grid presets", exact: true }).isVisible(), false);
+    await gridSettings.click();
+    await controls.getByRole("group", { name: "Generation grid presets", exact: true }).waitFor();
+    await gridSettings.click();
+
+    await page.getByRole("button", { name: "Orbital-only printed fixture", exact: true }).click();
+    await findSaved.waitFor();
+    assert.equal(await sourceRoute.inputValue(), "auto");
+    assert.equal(await printedBlock.inputValue(), "", "Automatic does not suggest a non-density source");
+    assert.equal(await property.count(), 0);
+    await sourceRoute.selectOption("printed");
+    await property.waitFor();
+    assert.equal(await printedBlock.inputValue(), "mo-block-2", "Explicit Printed retains orbital-only generation");
+    assert.equal(await property.inputValue(), "orbital");
+    assert.equal(nativeToolReads.length, 0);
+    assert.equal(nativeRequests.length, 0);
+    assert.equal(requests.length, 0);
+
+    await page.getByRole("button", { name: "Unique saved fixture", exact: true }).click();
+    await findSaved.waitFor();
+    assert.equal(nativeToolReads.length, 0);
+    assert.equal(nativeRequests.length, 0, "Saved files wait for explicit discovery");
+    delayNative = false;
+    await findSaved.click();
+    assert.equal(await sourceRoute.inputValue(), "saved");
+    await property.waitFor();
+    assert.equal(await property.inputValue(), "electron-density");
+    assert.ok(await generate.isEnabled());
+    const autoSaved = controls.getByLabel("Saved wavefunction source", { exact: true });
+    assert.equal(await autoSaved.inputValue(), "saved-total-0");
+    assert.equal(nativeRequests.length, 1);
+    assert.equal(requests.length, 0, "Saved discovery must not start generation");
+
+    await page.getByRole("button", { name: "Switch fixture job", exact: true }).click();
+    assert.equal(await sourceRoute.inputValue(), "auto");
+    await findSaved.waitFor();
+    assert.equal(nativeRequests.length, 1, "Automatic saved consent does not carry to another calculation");
+    await findSaved.click();
+    await autoSaved.waitFor();
+    assert.equal(await autoSaved.inputValue(), "", "Competing saved records require a choice");
+    assert.equal(await property.count(), 0);
+    assert.equal(requests.length, 0);
+
+    await page.getByRole("button", { name: "Reset fixture to printed job", exact: true }).click();
+    await sourceRoute.selectOption("printed");
+    nativeRequests.length = 0;
+    delayNative = true;
     await controls.getByText("Choose an orbital block to see the fields it can generate.", { exact: true }).waitFor();
     assert.equal(await generate.count(), 0, "generation appears only after a usable source is selected");
     assert.equal(await controls.getByLabel("Generated field property").count(), 0);
@@ -110,7 +196,9 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await controls.getByLabel("Generated field property").selectOption("orbital");
     await controls.getByText(/normalization alone does not establish/).waitFor({ state: "hidden" });
     await controls.getByRole("checkbox", { name: "Beta (β) MO 11, occupation 0", exact: true }).check();
-    await controls.getByText("Grid dimensions & resources", { exact: true }).click();
+    await controls.getByText("Grid settings", { exact: true }).click();
+    const legacyGridDetails = controls.getByText("Grid dimensions & resources", { exact: true });
+    if (await legacyGridDetails.count()) await legacyGridDetails.click();
     for (const axis of ["X", "Y", "Z"]) await controls.getByLabel(`Generated grid ${axis} points`).fill("192");
     await controls.getByText(/at most 4,000,000/).waitFor();
     assert.equal(await generate.isDisabled(), true); assert.ok(await controls.getByText(/at most 4,000,000/).isVisible());
@@ -173,7 +261,8 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     tasks.set("task-2", { ...tasks.get("task-2"), status: "complete", progress: 1, volume: meta("generated-2"), message: "Complete" });
     await wait(async () => await select().locator('option[value="generated-2"]').count() === 1);
     assert.equal(await select().inputValue(), "imported", "late generation cannot replace a newer selection");
-    await sources(); assert.ok(await controls.getByText(/newer active-field selection was preserved/).isVisible());
+    await activity.getByText(/newer active-field selection was preserved/).waitFor();
+    await sources();
     await generate.click(); await wait(() => requests.length === 3);
     await workspace.getByRole("tab", { name: "Surface", exact: true }).click();
     await activity.getByRole("button", { name: "Cancel generation", exact: true }).click();
@@ -186,7 +275,8 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await activity.getByText(/C\^T S C validation failed/).waitFor();
     assert.ok(await activity.isVisible(), "failure details remain visible on Section");
     await sources();
-    await controls.getByText("Grid dimensions & resources", { exact: true }).click();
+    const gridSummary = controls.getByText("Grid settings", { exact: true });
+    if (!await gridSummary.evaluate(node => node.parentElement.hasAttribute("open"))) await gridSummary.click();
     await page.screenshot({ path: path.join(output, "generation-controls.png"), fullPage: true });
     delayNextPost = true; await generate.click(); await wait(() => deferredPost !== null);
     await activity.getByText("Submitting volume…", { exact: true }).waitFor();
@@ -197,6 +287,7 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     assert.equal(await activity.isVisible(), false, "a late task response cannot restore stale-job progress");
     assert.equal(await workspace.getByRole("button", { name: "Import CUBE", exact: true }).getAttribute("aria-pressed"), "true", "changing jobs preserves the user's source choice");
     await sources();
+    await sourceRoute.selectOption("printed");
     await controls.getByText("Source details", { exact: true }).click();
     await controls.getByText("PrintBasis and PrintMOs are required.", { exact: true }).waitFor();
     assert.equal(await select().inputValue(), "imported");
@@ -246,7 +337,11 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await wait(() => nativeRequests.some(request => request.toolchain_id === "custom-orca"));
     await nativeSelect.waitFor();
     assert.deepEqual(installations[1], { directory: "/opt/orca611", distro: "Ubuntu" });
-    assert.equal(await controls.getByLabel("Saved wavefunction ORCA installation", { exact: true }).inputValue(), "custom-orca");
+    const installationSettings = controls.getByText("ORCA installation settings", { exact: true });
+    if (!await installationSettings.evaluate(node => node.parentElement.hasAttribute("open"))) await installationSettings.click();
+    const installation = controls.getByLabel("Saved wavefunction ORCA installation", { exact: true });
+    await installation.waitFor();
+    assert.equal(await installation.inputValue(), "custom-orca");
     await nativeSelect.selectOption("saved-total-0");
     if (!await controls.getByText("Source details", { exact: true }).evaluate(node => node.parentElement.hasAttribute("open"))) await controls.getByText("Source details", { exact: true }).click();
     failNative = true;
@@ -263,6 +358,6 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await page.getByRole("button", { name: "New empty fixture workspace", exact: true }).click();
     await wait(async () => await workspace.getByRole("button", { name: "Import CUBE", exact: true }).getAttribute("aria-pressed") === "true");
     assert.deepEqual(errors, []);
-    console.log("PASS: printed and saved source routes, exact native record/property selection, automatic ORCA matching and explicit installation override, extraction loading/error/retry and stale-response exclusion, natural-orbital spin exclusion; unavailable-source guidance, shared grid/progress/cancellation, stale-job cleanup, ORCA indices and preserved selection.");
+    console.log("PASS: automatic unique/ambiguous printed and saved choices without implicit calculation; printed and saved source routes, exact native record/property selection, automatic ORCA matching and explicit installation override, extraction loading/error/retry and stale-response exclusion, natural-orbital spin exclusion; unavailable-source guidance, shared grid/progress/cancellation, stale-job cleanup, ORCA indices and preserved selection.");
   } finally { await browser.close(); await server.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

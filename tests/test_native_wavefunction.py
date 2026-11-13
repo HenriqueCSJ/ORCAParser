@@ -67,6 +67,33 @@ def test_native_basis_orbitals_and_geometry_are_one_saved_source_without_scf_rel
     assert s["numerical_field_validation"] == "not_performed"
 
 
+@pytest.mark.parametrize(("units", "coordinate_scale"), [
+    ("Bohr", 1.), ("Bohrs", 1.), ("bohr", 1.), ("a.u.", 1.), ("AU", 1.),
+    ("Angs", BOHR_ANGSTROM), ("Angstrom", BOHR_ANGSTROM), ("Angstroms", BOHR_ANGSTROM),
+])
+def test_explicit_coordinate_unit_aliases_preserve_the_same_bohr_geometry(units, coordinate_scale):
+    raw = fixture()
+    molecule = raw["Molecule"]
+    coords = [value * coordinate_scale for value in [1., -2., .5]]
+    molecule["CoordinateUnits"] = units
+    molecule["Atoms"][0]["Coords"] = coords
+    record = source(parse_native_wavefunction(json.dumps(raw), source_name="fixture.gbw"))
+    assert record["native_wavefunction"]["coordinate_units"] == units
+    assert record["geometry"]["native_coordinate_units"] == units
+    assert record["geometry"]["units"] == "bohr"
+    atom = record["geometry"]["atoms"][0]
+    assert atom["native_coordinates"] == coords
+    assert [atom[axis] for axis in "xyz"] == pytest.approx([1., -2., .5])
+
+
+@pytest.mark.parametrize("units", [None, "", "nanometers", "Bohr/Å", 1, ["Bohrs"], {"unit": "Bohrs"}])
+def test_unrecognized_coordinate_units_remain_unsupported(units):
+    raw = fixture()
+    raw["Molecule"]["CoordinateUnits"] = units
+    with pytest.raises(NativeWavefunctionError, match="Unsupported native coordinate units"):
+        parse_native_wavefunction(raw, source_name="fixture.gbw")
+
+
 def test_native_uhf_operator_order_and_ao_repeated_labels_are_retained():
     parsed = parse_native_wavefunction(fixture("UHF"), source_name="unrestricted.gbw")
     channels = parsed["molecular_orbitals"]["blocks"][0]["channels"]

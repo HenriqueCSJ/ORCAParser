@@ -11,6 +11,7 @@ import pytest
 
 from orca_fields import FieldError, generate_field, prepare_wavefunction
 from orca_fields.native import native_components
+from orca_parser.cube import BOHR_ANGSTROM
 from orca_parser.native_wavefunction import parse_native_wavefunction
 
 
@@ -249,10 +250,21 @@ def test_exact_saved_matrix_does_not_inherit_inconsistent_natural_occupations():
     assert prepared.field_validation("electron-density")["analytic_integral"] == pytest.approx(3)
 
 
-def test_saved_volume_exports_native_source_and_complete_selected_matrix_validation():
-    prepared = prepare(selected=TOTAL)
+@pytest.mark.parametrize(("units", "coordinate_scale"), [("Bohrs", 1.), ("Angstroms", BOHR_ANGSTROM)])
+def test_saved_volume_exports_native_source_and_complete_selected_matrix_validation(units, coordinate_scale):
+    msgpack = pytest.importorskip("msgpack")
+    raw, density, _ = fixture()
+    center = np.array([1., -2., .5])
+    raw["Molecule"]["CoordinateUnits"] = units
+    raw["Molecule"]["Atoms"][0]["Coords"] = (center * coordinate_scale).tolist()
+    prepared = prepare(msgpack.packb(raw), selected=TOTAL)
     field = generate_field(prepared, kind="electron-density", shape=(6, 5, 4), workers=2)
-    assert np.isfinite(field.values).all() and field.values.min() >= 0
+    indices = np.indices(field.values.shape).reshape(3, -1).T
+    points = (field.origin + indices @ field.axes) / BOHR_ANGSTROM
+    ao = analytic_aos(points - center)
+    expected = np.einsum("pi,ij,pj->p", ao, density, ao).reshape(field.values.shape)
+    np.testing.assert_allclose(field.values, expected, rtol=3e-14, atol=1e-15)
+    assert field.atoms[0][2:] == pytest.approx(center * BOHR_ANGSTROM)
     assert field.source["route"] == "internal-saved-wavefunction"
     assert field.source["density_context"]["density_name"] == TOTAL
     assert field.source["field_validation"]["expected_integral"] == 3

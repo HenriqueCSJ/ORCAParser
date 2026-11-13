@@ -24,6 +24,16 @@ class NativeWavefunctionError(ValueError):
 
 
 _REFERENCE_CHANNELS = {"RHF": 1, "RKS": 1, "ROHF": 1, "ROKS": 1, "CASSCF": 1, "UHF": 2, "UKS": 2}
+_COORDINATE_FACTORS_TO_BOHR = {
+    "Angs": 1 / BOHR_ANGSTROM,
+    "Angstrom": 1 / BOHR_ANGSTROM,
+    "Angstroms": 1 / BOHR_ANGSTROM,
+    "Bohr": 1.0,
+    "Bohrs": 1.0,
+    "bohr": 1.0,
+    "a.u.": 1.0,
+    "AU": 1.0,
+}
 _AO_LABEL = re.compile(r"^\s*(\d+)\s*([A-Z][a-z]?)\s+(\d+[spdfghiklmno][A-Za-z0-9+_()\-]*)\s*$")
 _STATE_DENSITY = re.compile(r"^Tdens-(CAS(?:-DPDICPT2)?)\.mult\.(\d+)\.(root|iroot)\.(\d+)\.([pr])$")
 _SOC_DENSITY = re.compile(r"^Tdens-(CASQDSOC|CASPTQDSOC|CAS-DPDICPT2QDSOC)\.root\.(\d+)\.p$")
@@ -199,8 +209,7 @@ individual densities remain explicit diagnostics and are never fabricated.
     molecular_charge = _real(molecule.get("Charge"), "Native molecular charge")
     multiplicity = _integer(molecule.get("Multiplicity"), "Native multiplicity", 1)
     units = molecule.get("CoordinateUnits")
-    unit_factor = {"Angs": 1 / BOHR_ANGSTROM, "Angstrom": 1 / BOHR_ANGSTROM,
-                   "Bohr": 1.0, "bohr": 1.0, "a.u.": 1.0, "AU": 1.0}.get(units)
+    unit_factor = _COORDINATE_FACTORS_TO_BOHR.get(units) if isinstance(units, str) else None
     if unit_factor is None:
         raise NativeWavefunctionError(f"Unsupported native coordinate units {units!r}.")
     native_atoms = _list(molecule.get("Atoms"), "Atoms")
