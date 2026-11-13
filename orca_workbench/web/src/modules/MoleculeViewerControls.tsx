@@ -48,6 +48,7 @@ export function MoleculeViewerControls(props: MoleculeViewerControlsProps) {
   const {
     svgId = "moleculeStructurePlot",
     hasVolumeScene = false,
+    fullscreenAction,
     volumeExportBlocked,
     activeBondOrderSource,
     activeBondOrderSourceKey,
@@ -781,6 +782,7 @@ export function MoleculeViewerControls(props: MoleculeViewerControlsProps) {
             Pan
           </button>
           <button type="button" className="secondary-action" aria-label="Fit molecule view" onClick={fitMoleculeView}>Fit</button>
+          {fullscreenAction}
           <label className="inline-toggle" title="Continuously resize and recenter the structure as its orientation changes">
             <input type="checkbox" aria-label="Live fit" checked={liveFit} onChange={(event) => setLiveFit(event.target.checked)} />Live fit
           </label>

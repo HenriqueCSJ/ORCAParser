@@ -1,5 +1,7 @@
 import { MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
 
+import { Maximize, Minimize } from "lucide-react";
+
 import type { PropertiesResponse, WorkbenchJob } from "../api";
 import {
   DEFAULT_MOLECULE_ROTATION
@@ -325,6 +327,12 @@ export function MoleculeViewer({
   const [selectedAtomRow, setSelectedAtomRow] = useState<number | null>(null);
   const [moleculeDragMode, setMoleculeDragMode] = useState<MoleculeCanvasDragMode>("rotate");
   const [isFocusMode, setIsFocusMode] = useState(false);
+  const canvasShell = useRef<HTMLDivElement>(null);
+  const canvasFrame = useRef<HTMLDivElement>(null);
+  const fullscreenControl = useRef<HTMLButtonElement>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenSize, setFullscreenSize] = useState<{ width: number; height: number } | null>(null);
+  const [fullscreenError, setFullscreenError] = useState(false);
   const [liveFit, setLiveFit] = useState(false);
   const [fitRevision, setFitRevision] = useState(0);
   const [pngExportScale, setPngExportScale] = useState(6);
@@ -336,14 +344,53 @@ export function MoleculeViewer({
   const depthCueStrength = MOLECULE_DEPTH_CUE_OPTIONS[depthCueMode].strength;
   const effectiveRadiusModel = effectiveMoleculeRadiusModel(representationMode, radiusModel);
   const compactScene = sceneVariant === "compact";
-  const width = isFocusMode ? 1360 : volumeScene ? 720 : compactScene ? 920 : 1040;
-  const height = Math.round(clamp(
+  const dockedWidth = isFocusMode ? 1360 : volumeScene ? 720 : compactScene ? 920 : 1040;
+  const dockedHeight = Math.round(clamp(
     compactScene
       ? 310 + Math.sqrt(atoms.length || 1) * 14
       : volumeScene && !isFocusMode ? 540 : (isFocusMode ? 560 : 420) + Math.sqrt(atoms.length || 1) * (isFocusMode ? 30 : 24),
     compactScene ? 330 : isFocusMode ? 660 : 460,
     compactScene ? 460 : isFocusMode ? 860 : 660
   ));
+  const width = isFullscreen ? fullscreenSize?.width ?? dockedWidth : dockedWidth;
+  const height = isFullscreen ? fullscreenSize?.height ?? dockedHeight : dockedHeight;
+
+  useEffect(() => {
+    const shell = canvasShell.current;
+    if (!shell || volumeScene) return;
+    const syncFullscreen = (event: Event) => {
+      if (event.target !== shell) return;
+      setIsFullscreen(document.fullscreenElement === shell);
+      fullscreenControl.current?.focus({ preventScroll: true });
+    };
+    shell.addEventListener("fullscreenchange", syncFullscreen);
+    return () => shell.removeEventListener("fullscreenchange", syncFullscreen);
+  }, [Boolean(volumeScene)]);
+
+  useEffect(() => {
+    const frame = canvasFrame.current;
+    if (!isFullscreen || !frame) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = Math.max(1, Math.round(entry.contentRect.width));
+      const height = Math.max(1, Math.round(entry.contentRect.height));
+      setFullscreenSize(current => current?.width === width && current.height === height ? current : { width, height });
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [isFullscreen]);
+
+  async function toggleFullscreen() {
+    const shell = canvasShell.current;
+    if (!shell) return;
+    setFullscreenError(false);
+    try {
+      if (document.fullscreenElement === shell) await document.exitFullscreen();
+      else await shell.requestFullscreen();
+    } catch {
+      setFullscreenError(true);
+    }
+  }
+
   const sceneFitInset = useMemo(() => compactScene
     ? { left: 26, right: 26, top: 22, bottom: 22 }
     : MOLECULE_PRIMARY_SCENE_FIT_INSET, [compactScene]);
@@ -524,11 +571,22 @@ export function MoleculeViewer({
   // explicitly establish a new frame; Live fit follows the current bounds.
   const fixedFitFrame = useMemo(() => createMoleculeFitFrame(
     structureLayers && fitRevision === 0 && fitReferenceAtoms?.length ? fitReferenceAtoms : fitAtoms,
-    projection, width, height, currentCamera.current.rotation, sceneFitInset
-  ), [atoms, Boolean(fitReferenceAtoms?.length), width, height, sceneFitInset, fitRevision]);
-  const fitFrame = useMemo(() => liveFit ? createMoleculeFitFrame(
-    fitAtoms, projection, width, height, rotation, sceneFitInset
-  ) : fixedFitFrame, [liveFit, fitAtoms, projection, width, height, rotation, sceneFitInset, fixedFitFrame]);
+    projection, dockedWidth, dockedHeight, currentCamera.current.rotation, sceneFitInset
+  ), [atoms, Boolean(fitReferenceAtoms?.length), dockedWidth, dockedHeight, sceneFitInset, fitRevision]);
+  const fitFrame = useMemo(() => {
+    if (liveFit) return createMoleculeFitFrame(fitAtoms, projection, width, height, rotation, sceneFitInset);
+    if (!isFullscreen) return fixedFitFrame;
+    // Resize the existing fit without changing its molecular pivot or camera state.
+    const scale = Math.min(width / dockedWidth, height / dockedHeight);
+    return {
+      ...fixedFitFrame,
+      scale: fixedFitFrame.scale * scale,
+      screenOffset: {
+        x: width / 2 + (fixedFitFrame.screenOffset.x - dockedWidth / 2) * scale,
+        y: height / 2 + (fixedFitFrame.screenOffset.y - dockedHeight / 2) * scale
+      }
+    };
+  }, [liveFit, fitAtoms, projection, width, height, rotation, sceneFitInset, fixedFitFrame, isFullscreen, dockedWidth, dockedHeight]);
   const projected = useMemo(
     () => projectMoleculeAtoms(visibleAtoms, projection, width, height, rotation, representationMode, 1, sceneFitInset, radiusModel, fitVisibleAtoms, Boolean(volumeScene), fitFrame),
     [Boolean(volumeScene), fitFrame, fitVisibleAtoms, height, projection, radiusModel, representationMode, rotation, sceneFitInset, visibleAtoms, width]
@@ -975,6 +1033,15 @@ export function MoleculeViewer({
     }));
   }
 
+  const fullscreenAction = !volumeScene && atoms.length > 0 && (
+    <button ref={fullscreenControl} type="button" className="secondary-action"
+      aria-label={isFullscreen ? "Exit molecular fullscreen" : "Fullscreen molecular viewer"}
+      onClick={toggleFullscreen}>
+      {isFullscreen ? <Minimize size={15} aria-hidden="true" /> : <Maximize size={15} aria-hidden="true" />}
+      {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+    </button>
+  );
+
   const moleculeInspectorContent = (
     <div className="molecule-inspection-grid molecule-inspection-menu-grid" aria-label="Molecular inspection">
       {activePropertyScheme ? (
@@ -1009,10 +1076,11 @@ export function MoleculeViewer({
       data-shared-molecule-scene="full-molecule-viewer"
     >
       <div className={`molecule-primary-layout${isFocusMode ? " focus-mode" : ""}`}>
-        <div className="molecule-canvas-shell">
+        <div className="molecule-canvas-shell" ref={canvasShell}>
           {controlsVariant === "full" && <MoleculeViewerControls
             svgId={svgId}
             hasVolumeScene={Boolean(volumeScene)}
+            fullscreenAction={fullscreenAction}
             volumeExportBlocked={volumeScene?.exportBlocked}
             activeBondOrderSource={activeBondOrderSource}
             activeBondOrderSourceKey={activeBondOrderSourceKey}
@@ -1141,11 +1209,13 @@ export function MoleculeViewer({
             <label className="inline-toggle"><input aria-label="Hide C-H" type="checkbox" checked={hideCarbonHydrogens} onChange={event => setHideCarbonHydrogens(event.target.checked)} />Hide C-H</label>
             <label className="inline-toggle"><input aria-label="Atom labels" type="checkbox" checked={showLabels} onChange={event => onShowLabelsChange(event.target.checked)} />Labels</label>
             <button type="button" className="secondary-action" aria-label="Fit molecule view" onClick={fitMoleculeView}>Fit</button>
+            {fullscreenAction}
             <label className="inline-toggle" title="Continuously resize and recenter the structure as its orientation changes"><input type="checkbox" aria-label="Live fit" checked={liveFit} onChange={event => changeLiveFit(event.target.checked)} />Live fit</label>
             <button type="button" className="secondary-action" aria-label="Reset view" onClick={() => { onProjectionChange("iso"); setMoleculeDragMode("rotate"); setHideHydrogens(false); setHideCarbonHydrogens(false); setShowStructureBonds(true); resetMoleculeView(); }}>Reset</button>
           </div>}
           {controlsVariant === "hidden" && <div className="molecule-command-dock molecule-quick-actions" role="group" aria-label="Molecule camera controls">
             <button type="button" className="secondary-action" aria-label="Fit molecule view" onClick={fitMoleculeView}>Fit</button>
+            {fullscreenAction}
             <label className="inline-toggle" title="Continuously resize and recenter the structure as its orientation changes">
               <input type="checkbox" aria-label="Live fit" checked={liveFit} onChange={event => changeLiveFit(event.target.checked)} />Live fit
             </label>
@@ -1165,6 +1235,8 @@ export function MoleculeViewer({
               paletteKey={propertyPaletteKey}
             />
           )}
+          {fullscreenError && <p className="volume-error" role="alert">This browser could not switch the molecular viewer to fullscreen.</p>}
+          <div className="molecule-canvas-frame" ref={canvasFrame}>
           <MoleculeViewerScene
             svgId={svgId}
             structureLayers={projectedStructureLayers}
@@ -1250,6 +1322,7 @@ export function MoleculeViewer({
             visibleAtoms={visibleAtoms}
             width={width}
           />
+          </div>
         </div>
       </div>
     </section>

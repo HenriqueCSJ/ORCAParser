@@ -35,6 +35,13 @@ function fixtureHtml(testCase) {
       surfaces:[{id:'synthetic-surface',positions:new Float32Array([0,0,0, 4,0,0, 0,4,0]),normals:new Float32Array([0,0,1, 0,0,1, 0,0,1]),indices:new Uint32Array([0,1,2]),color:'#dd8c50',opacity:.7}],
       gridCorners:[[0,0,0],[13,6,1]],legend:[{color:'#dd8c50',label:'Fabricated surface'}]
     } : null;
+    const propertySchemes = testCase.name === 'svg' ? [{
+      id: 'fixture-charge', label: 'Fixture charges', kind: 'charge', provenance: 'test', sourcePriority: 0,
+      min: -.2, max: .2, maxAbs: .2, net: 0, rows: atoms.map(atom => ({
+        atomRow: atom.row, atomIndex: atom.row - 1, symbol: atom.symbol, label: atom.label,
+        value: atom.row % 2 ? -.2 : .2, schemeId: 'fixture-charge', schemeLabel: 'Fixture charges', kind: 'charge'
+      }))
+    }] : undefined;
     function Harness() {
       const [projection,setProjection] = React.useState('free');
       const [labels,setLabels] = React.useState(false);
@@ -57,7 +64,7 @@ function fixtureHtml(testCase) {
         React.createElement('button',{onClick:()=>setProtocolJson(JSON.stringify({callable:typeof protocolRef.current==='function',protocol:typeof protocolRef.current==='function'?protocolRef.current():null}))},'Read protocol JSON'),
         React.createElement('output',{id:'protocol-json',hidden:true},protocolJson),
         mounted && React.createElement(MoleculeViewer,{key:generation,job:null,atoms,bonds,projection,showLabels:labels,dipole:null,
-          volumeScene,fitReferenceAtoms,viewProtocolRef:protocolRef,controlsVariant:testCase.compact?'hidden':'full',onProjectionChange:setProjection,onShowLabelsChange:setLabels}));
+          propertySchemes,preferredPropertySchemeId:propertySchemes?.[0].id,volumeScene,fitReferenceAtoms,viewProtocolRef:protocolRef,controlsVariant:testCase.compact?'hidden':'full',onProjectionChange:setProjection,onShowLabelsChange:setLabels}));
     }
     ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Harness));
   </script></body></html>`;
@@ -142,6 +149,41 @@ async function runCase(browser, url, testCase) {
     assert.equal(current.fit, initial.fit, "Rotation never changes the fixed fit scale");
     assert.equal(current.dragging, false);
     check("atom-start rotation and fixed scale");
+
+    const expand = page.getByRole("button", { name: "Fullscreen molecular viewer", exact: true });
+    if (testCase.renderer === "webgl-volume") {
+      assert.equal(await expand.count(), 0, "The volume workspace owns its fullscreen command");
+    } else {
+      const original = await camera(viewer);
+      const originalBox = await viewer.boundingBox();
+      const svg = await viewer.elementHandle();
+      const scale = page.locator(".molecule-inline-property-scale").filter({ hasText: "Fixture charges" });
+      if (testCase.name === "svg") await scale.waitFor();
+      await expand.press("Enter");
+      const exit = page.getByRole("button", { name: "Exit molecular fullscreen", exact: true });
+      await exit.waitFor();
+      await page.waitForFunction(element => {
+        const box = element.getBoundingClientRect();
+        return document.fullscreenElement?.contains(element) && box.width > innerWidth * .92 &&
+          box.height > innerHeight * .65 && Math.abs(element.viewBox.baseVal.width - box.width) <= 2;
+      }, svg);
+      assert.deepEqual((await camera(viewer)).rotation, original.rotation);
+      assert.equal((await camera(viewer)).zoom, original.zoom);
+      assert.deepEqual((await camera(viewer)).pan, original.pan);
+      assert.equal(await viewer.evaluate((element, originalSvg) => element === originalSvg, svg), true);
+      if (testCase.name === "svg") assert.equal(await scale.isVisible(), true);
+      if (testCase.compact) {
+        await page.evaluate(() => document.exitFullscreen());
+      } else {
+        await exit.press("Enter");
+      }
+      await expand.waitFor();
+      assert.equal(await expand.evaluate(node => node === document.activeElement), true);
+      assert.equal(await viewer.evaluate(node => document.fullscreenElement?.contains(node) ?? false), false);
+      assert.deepEqual(await camera(viewer), original);
+      assert.equal((await viewer.boundingBox()).width, originalBox.width);
+      check("fullscreen expands the same scene and retains camera and active property");
+    }
 
     const selectedRow = () => viewer.evaluate(svg => svg.querySelector(".molecule-atom.inspected")?.getAttribute("data-atom-row") ?? null);
     const selectedBefore = await selectedRow();
@@ -277,6 +319,15 @@ async function runCase(browser, url, testCase) {
       assert.equal(measured.measurements[0].atom_rows.length,2);
       assert.ok(Number.isFinite(measured.measurements[0].value)&&measured.measurements[0].value>0);
       assert.equal(await viewer.locator(".molecule-measurement-distance").count(),1);
+      if (testCase.renderer === "canvas") {
+        await expand.press("Enter");
+        const exit = page.getByRole("button", { name: "Exit molecular fullscreen", exact: true });
+        await exit.waitFor();
+        assert.equal(await viewer.locator(".molecule-measurement-distance").count(), 1);
+        await exit.press("Enter");
+        await expand.waitFor();
+        assert.deepEqual((await readProtocol()).measurements, measured.measurements);
+      }
       check("keyboard measurement works after drag");
     }
 
