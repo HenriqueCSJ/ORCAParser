@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { GeometryAtom, MoleculeProjection } from "../workbenchDomain";
 import { MoleculeViewer } from "./MoleculeViewer";
 import { inferDisplayGeometryBonds } from "./moleculeConnectivity";
@@ -53,6 +53,7 @@ export function VolumeWorkspace({ linkedPaths = [], jobId, resultRevision, hasSa
   const [busy, setBusy] = useState("");
   const [panel, setPanel] = useState("Sources");
   const [sourceMode, setSourceMode] = useState(() => jobId ? "generate" : "import");
+  const [sourceRecovery, setSourceRecovery] = useState<"import" | "generate" | null>(null);
   const [generationActivity, setGenerationActivity] = useState<VolumeGenerationActivity | null>(null);
   const activity = generationActivity?.jobId === (jobId ?? null)
     && generationActivity.resultRevision === resultRevision ? generationActivity : null;
@@ -61,7 +62,7 @@ export function VolumeWorkspace({ linkedPaths = [], jobId, resultRevision, hasSa
   const [controlsOpen, setControlsOpen] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const workspace = useRef<HTMLElement>(null);
-  const sourcesTab = useRef<HTMLButtonElement>(null);
+  const cubePicker = useRef<HTMLButtonElement>(null);
   const meshCache = useRef<{ key: string; result: VolumeMeshResult } | null>(null);
   const sectionLoader = useRef<ReturnType<typeof createVolumeSectionLoader> | null>(null);
   const [isovalue, setIsovalue] = useState(volumeSession.cutoff);
@@ -159,6 +160,18 @@ export function VolumeWorkspace({ linkedPaths = [], jobId, resultRevision, hasSa
     Object.assign(volumeSession, { fields, activeId, overlayIds, activeSurfaceVisible, cutoff: isovalue, sign, opacity, positive, negative, showPositive, showNegative });
   }, [fields, activeId, overlayIds, activeSurfaceVisible, isovalue, sign, opacity, positive, negative, showPositive, showNegative]);
   const selectedUnits = fieldKinds.find(item => item[0] === kind)?.[2] ?? "unknown";
+
+  useLayoutEffect(() => {
+    if (!sourceRecovery) return;
+    if (sourceRecovery === "import") cubePicker.current?.focus();
+    setSourceRecovery(null);
+  }, [sourceRecovery]);
+
+  function recoverSource(mode: "import" | "generate") {
+    setSourceMode(mode);
+    selectPanel("Sources");
+    setSourceRecovery(mode);
+  }
 
   function selectPanel(name: string) {
     setPanel(name); setControlsOpen(true);
@@ -357,21 +370,15 @@ export function VolumeWorkspace({ linkedPaths = [], jobId, resultRevision, hasSa
     {mesh?.warnings?.map((warning: string, index: number) => <p key={index} className="volume-error">{warning}</p>)}
     {rangeMode === "manual" && !validRange && <p className="volume-error" role="alert">Color limits must be finite, with minimum below maximum.</p>}
     {activity && <VolumeGenerationStatus activity={activity} hasField={Boolean(field)} onDismiss={() => setGenerationActivity(null)}
-      onImport={() => {
-        setSourceMode("import"); selectPanel("Sources");
-        sourcesTab.current?.focus();
-      }}
-      onReviewSource={() => {
-        setSourceMode("generate"); selectPanel("Sources");
-        sourcesTab.current?.focus();
-      }} />}
-    <div className="scientific-tabs volume-settings-tabs" role="tablist" aria-label="Density controls">{["Sources", "Surface", "Section", "Operations"].map(name => <button key={name} ref={name === "Sources" ? sourcesTab : undefined} role="tab" aria-selected={panel === name && controlsOpen} onClick={() => selectPanel(name)}>{name}</button>)}</div>
+      onImport={() => recoverSource("import")}
+      onReviewSource={() => recoverSource("generate")} />}
+    <div className="scientific-tabs volume-settings-tabs" role="tablist" aria-label="Density controls">{["Sources", "Surface", "Section", "Operations"].map(name => <button key={name} role="tab" aria-selected={panel === name && controlsOpen} onClick={() => selectPanel(name)}>{name}</button>)}</div>
     <div className="volume-instrument-layout">
       <aside id="density-settings" className="volume-settings" hidden={!controlsOpen}>
         <div className="volume-control-panel" hidden={panel !== "Sources"}>
           <div className="volume-source-switch" role="group" aria-label="Spatial field source"><button type="button" aria-pressed={sourceMode === "import"} onClick={() => setSourceMode("import")}>Import CUBE</button><button type="button" aria-pressed={sourceMode === "generate"} onClick={() => setSourceMode("generate")}>Generate from output</button></div>
           <div className="volume-generation-container" hidden={sourceMode !== "generate"}>
-            <VolumeGenerationControls key={`${jobId ?? "no-job"}:${resultRevision ?? "legacy"}`} jobId={jobId} resultRevision={resultRevision} discoverSaved={hasSavedDensity && controlsOpen && panel === "Sources" && sourceMode === "generate"} onActivity={setGenerationActivity} onImport={() => setSourceMode("import")} onStart={() => ++selectionEpoch.current} onComplete={(item, ticket, options) => {
+            <VolumeGenerationControls key={`${jobId ?? "no-job"}:${resultRevision ?? "legacy"}`} jobId={jobId} resultRevision={resultRevision} discoverSaved={hasSavedDensity && controlsOpen && panel === "Sources" && sourceMode === "generate"} reviewRequested={sourceRecovery === "generate"} onActivity={setGenerationActivity} onImport={() => recoverSource("import")} onStart={() => ++selectionEpoch.current} onComplete={(item, ticket, options) => {
               if (ticket === selectionEpoch.current) {
                 if (options?.appendToScene && item.kind === "orbital") {
                   if (generationScene.current?.ticket !== ticket) {
@@ -391,11 +398,11 @@ export function VolumeWorkspace({ linkedPaths = [], jobId, resultRevision, hasSa
           </div>
           <div className="volume-import-controls" hidden={sourceMode !== "import"}>
           <h4>Load a spatial field</h4>
+          <button ref={cubePicker} type="button" className="volume-primary" disabled={Boolean(busy)} onClick={() => upload.current?.click()}>Open cube file</button>
           <label>Field type<select aria-label="Imported field type" value={kind} onChange={event => { setKind(event.target.value); setUnits(fieldKinds.find(item => item[0] === event.target.value)?.[2] ?? "unknown"); }}>{fieldKinds.map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>
           <label>Value units<input aria-label="Imported field units" value={units} onChange={event => setUnits(event.target.value)} placeholder={selectedUnits} /></label>
           <label>Name / state<input aria-label="Imported field label" value={label} onChange={event => setLabel(event.target.value)} placeholder="From file name; include state if known" /></label>
           <input ref={upload} type="file" accept=".cube,.cub" hidden onChange={async event => { const file = event.target.files?.[0]; if (file) await load({ cube_text: await file.text() }, file.name); event.target.value = ""; }} />
-          <button type="button" className="volume-primary" disabled={Boolean(busy)} onClick={() => upload.current?.click()}>Open cube file</button>
           <label>Local cube path<input aria-label="Local cube path" value={path} onChange={event => setPath(event.target.value)} placeholder="Path on the Workbench computer" /></label>
           <button type="button" disabled={!path.trim() || Boolean(busy)} onClick={() => load({ path: path.trim() })}>Load path</button>
           {linkedPaths.length > 0 && <label>Calculation files<select aria-label="Linked density file" defaultValue="" onChange={event => { setPath(event.target.value); }}><option value="" disabled>Choose a linked cube</option>{linkedPaths.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}

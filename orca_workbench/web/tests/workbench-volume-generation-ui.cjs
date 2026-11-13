@@ -315,11 +315,15 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     assert.ok(await activity.isVisible(), "failure details remain visible on Section");
     await activity.getByRole("button", { name: "Import a CUBE", exact: true }).click();
     assert.equal(await workspace.getByRole("button", { name: "Import CUBE", exact: true }).getAttribute("aria-pressed"), "true");
+    const cubePicker = workspace.getByRole("button", { name: "Open cube file", exact: true });
+    assert.equal(await cubePicker.evaluate(node => node === document.activeElement), true, "Import focuses the CUBE picker");
     assert.equal(await requests.length, 4, "Importing after a failure does not resubmit generation");
     await activity.getByRole("button", { name: "Review generation source", exact: true }).press("Enter");
     const sourcesTab = workspace.getByRole("tab", { name: "Sources", exact: true });
     assert.equal(await sourcesTab.getAttribute("aria-selected"), "true");
-    assert.equal(await sourcesTab.evaluate(node => node === document.activeElement), true);
+    const reviewedDetails = controls.getByText("Source details", { exact: true });
+    assert.equal(await reviewedDetails.evaluate(node => node === document.activeElement && node.parentElement.open), true, "Review opens and focuses diagnostics");
+    await reviewedDetails.press("Enter");
     assert.equal(await printedBlock.inputValue(), "mo-block-2", "Review preserves the exact failed task source");
     const gridSummary = controls.getByText("Grid settings", { exact: true });
     if (!await gridSummary.evaluate(node => node.parentElement.hasAttribute("open"))) await gridSummary.click();

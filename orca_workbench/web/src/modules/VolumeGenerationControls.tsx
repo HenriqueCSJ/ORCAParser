@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { VolumeMetadata } from "./volumeModel";
 import { generatedOrbitalSelection, generationIsActive, generationKinds, generationPresets, generationRequest, generationRequests, generationSourceLabel, generationValidation, orbitalChannelLabel, sourceAvailabilityMessage } from "./volumeGenerationModel";
 import type { FieldGenerationRequest, FieldGenerationTask, GeneratedFieldKind, GeneratedOrbitalSelection, NativeWavefunctionTool, NativeWavefunctionTools, OrbitalSelection, PrintedWavefunctions, VolumeGenerationActivity, WavefunctionSourceRoute } from "./volumeGenerationModel";
@@ -31,10 +31,11 @@ type Run = {
   requests: FieldGenerationRequest[]; labels: string[]; index: number; completed: number; appendToScene: boolean;
   orbitalSelections: Array<GeneratedOrbitalSelection | null>;
 };
-export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved, onStart, onComplete, onActivity, onImport }: {
+export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved, reviewRequested, onStart, onComplete, onActivity, onImport }: {
   jobId?: string | null;
   resultRevision?: number;
   discoverSaved: boolean;
+  reviewRequested: boolean;
   onStart: () => number;
   onComplete: (field: VolumeMetadata, ticket: number, options?: { appendToScene: boolean }) => boolean;
   onActivity: (activity: VolumeGenerationActivity | null) => void;
@@ -48,6 +49,19 @@ export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved,
   const [installing, setInstalling] = useState(false), [installationError, setInstallationError] = useState("");
   const [sourceError, setSourceError] = useState("");
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const generationHeading = useRef<HTMLHeadingElement>(null);
+  const sourceDetails = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (!reviewRequested) return;
+    setAdvancedOpen(true);
+    const details = sourceDetails.current;
+    if (details) {
+      details.open = true;
+      details.querySelector("summary")?.focus();
+    } else {
+      generationHeading.current?.focus();
+    }
+  }, [reviewRequested]);
   const [loading, setLoading] = useState(false), [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [blockId, setBlockId] = useState("");
@@ -304,7 +318,7 @@ export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved,
   </label> : null;
 
   return <div className="volume-generation" aria-label="Generate field from wavefunction">
-    <h4>Generate from this calculation</h4>
+    <h4 ref={generationHeading} tabIndex={-1}>Generate from this calculation</h4>
     {!jobId ? <p>Select a parsed calculation to generate a field from its ORCA output.</p> : <>
       {saved && <>
         {toolsLoading && <p role="status"><span className="volume-activity-spinner" aria-hidden="true" />Finding ORCA tools…</p>}
@@ -341,7 +355,7 @@ export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved,
       {!preferSaved && !checkSavedAutomatically && savedAction}
       {hidePreselectedDensityPicker && <button type="button" className="volume-generation-advanced"
         aria-expanded={advancedOpen} aria-controls="volume-generation-advanced-options" onClick={() => setAdvancedOpen(open => !open)}>Advanced settings</button>}
-      <div id="volume-generation-advanced-options" hidden={hidePreselectedDensityPicker && !advancedOpen} className="volume-generation">
+      <div id="volume-generation-advanced-options" hidden={hidePreselectedDensityPicker && !advancedOpen && !reviewRequested} className="volume-generation">
         {usable && <details className="volume-generation-grid-details">
           <summary>Grid settings</summary>
           <p>Sampling grid · {shape.join(" × ")} · {padding || "?"} Å padding · {workers} CPU workers</p>
@@ -363,7 +377,7 @@ export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved,
           </select></label>
           {hidePreselectedDensityPicker && sourcePicker}
         </details>
-        {sources && <details className="volume-generation-source-details"><summary>Source details</summary>
+        {sources && <details ref={sourceDetails} className="volume-generation-source-details"><summary>Source details</summary>
           {source && <p>{saved ? `Saved orbital file: ${source.orbital_file ?? "not reported"}.${source.density_name ? ` Density record: ${source.density_name}.` : ""}` : `ORCA output line ${source.source_line}.`} Source status: {source.status.replace(/_/g, " ")}.</p>}
           {compactDensity && source?.density_context && <p>The saved record does not identify a state or ensemble.</p>}
           {saved && sources.toolchain_id && <p>ORCA installation: {nativeTools?.tools.find(item => item.id === sources.toolchain_id)?.label ?? "automatically selected"}.</p>}
