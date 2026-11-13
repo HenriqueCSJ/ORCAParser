@@ -31,8 +31,10 @@ type Run = {
   requests: FieldGenerationRequest[]; labels: string[]; index: number; completed: number; appendToScene: boolean;
   orbitalSelections: Array<GeneratedOrbitalSelection | null>;
 };
-export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivity, onImport }: {
+export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved, onStart, onComplete, onActivity, onImport }: {
   jobId?: string | null;
+  resultRevision?: number;
+  discoverSaved: boolean;
   onStart: () => number;
   onComplete: (field: VolumeMetadata, ticket: number, options?: { appendToScene: boolean }) => boolean;
   onActivity: (activity: VolumeGenerationActivity | null) => void;
@@ -68,9 +70,12 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
     && source?.density_context?.scope !== "state_specific";
   const findSaved = sourceChoice === "auto" && sources && !loading;
   const preferSaved = findSaved && !source?.available_kinds.includes("electron-density");
+  const checkSavedAutomatically = discoverSaved && findSaved && !blockId
+    && !sources.sources.some(item => item.available_kinds.includes("electron-density"));
   const request: FieldGenerationRequest = {
     job_id: jobId ?? "", mo_block_id: blockId, kind,
     shape: shape.map(Number) as [number, number, number], padding_angstrom: Number(padding), workers: Number(workers),
+    ...(resultRevision !== undefined ? { result_revision: resultRevision } : {}),
     ...(saved ? { source_route: "saved", native_source_id: source?.native_source_id, toolchain_id: toolchainId || sources?.toolchain_id } : {})
   };
   const requests = generationRequests(request, orbitals);
@@ -87,6 +92,10 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
     clearSourceSelection();
     setSourceChoice(choice);
   }
+
+  useEffect(() => {
+    if (checkSavedAutomatically) setSourceChoice("saved");
+  }, [checkSavedAutomatically]);
 
   async function registerInstallation() {
     if (!directory.trim() || installing || active) return;
@@ -140,14 +149,14 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
       : completionNote || (status === "failed" && failure ? "" : task?.message || "The generation request could not be started.");
     const fraction = task?.status === "running" && Number.isFinite(task.progress) ? Math.max(0, Math.min(1, task.progress)) : null;
     callbacks.current.onActivity({
-      jobId: jobId ?? null, status,
+      jobId: jobId ?? null, resultRevision, status,
       progress: multiple && active ? (current.completed + (fraction ?? 0)) / current.requests.length : fraction,
       message: multiple && active ? `Orbital ${current.index + 1} of ${current.requests.length} · ${current.labels[current.index]} · ${stage}` : stage,
       description: current.description, startedAt: current.startedAt, finishedAt: current.finishedAt,
       error: failure,
       cancel: () => { if (live.current && run.current === current) void cancelRun(current); }
     });
-  }, [jobId, task, submitting, cancelling, active, completionNote, error]);
+  }, [jobId, resultRevision, task, submitting, cancelling, active, completionNote, error]);
 
   // A departing calculation must never keep a stale result callback or an orphaned calculation.
   // An in-flight POST is allowed to return its task ID so it can also be cancelled.
@@ -177,8 +186,13 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
     if (saved && (!nativeTools || toolsLoading)) return;
     if (saved && !nativeTools?.tools.length) { setSources({ job_id: jobId, sources: [], diagnostics: nativeTools?.diagnostics ?? [] }); setLoading(false); return; }
     const controller = new AbortController(); clearSourceSelection(); setLoading(true);
-    generationRequest<PrintedWavefunctions>(`/jobs/${encodeURIComponent(jobId)}/${saved ? "native-wavefunctions" : "wavefunctions"}`, {
-      signal: controller.signal, ...(saved ? { method: "POST", body: toolchainId ? { toolchain_id: toolchainId } : {} } : {})
+    const path = `/jobs/${encodeURIComponent(jobId)}/${saved ? "native-wavefunctions" : "wavefunctions"}`;
+    const query = saved || resultRevision === undefined ? "" : `?revision=${resultRevision}`;
+    generationRequest<PrintedWavefunctions>(path + query, {
+      signal: controller.signal, ...(saved ? { method: "POST", body: {
+        ...(toolchainId ? { toolchain_id: toolchainId } : {}),
+        ...(resultRevision !== undefined ? { result_revision: resultRevision } : {})
+      } } : {})
     })
       .then(result => {
         if (controller.signal.aborted) return;
@@ -198,7 +212,7 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
       .catch(cause => { if (!controller.signal.aborted) setSourceError(cause.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [jobId, refresh, sourceChoice, toolchainId, nativeTools, toolsLoading]);
+  }, [jobId, resultRevision, refresh, sourceChoice, toolchainId, nativeTools, toolsLoading]);
 
   useEffect(() => {
     if (!task || !generationIsActive(task)) return;
@@ -273,7 +287,7 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
   }
 
   const savedAction = findSaved && <button type="button" className={!sources.sources.length ? "volume-primary" : undefined}
-    disabled={active} onClick={() => chooseSourceRoute("saved")}>Find saved sources</button>;
+    disabled={active} onClick={() => chooseSourceRoute("saved")}>Find saved density</button>;
   const sourcePicker = (sources?.sources.length || sourceChoice === "printed") ? <label>
     {saved ? "Saved density or orbitals" : "Orbital block"}
     <select aria-label={saved ? "Saved wavefunction source" : "Printed MO block"} value={blockId} disabled={loading || active} onChange={event => {
@@ -287,17 +301,17 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
   </label> : null;
 
   return <div className="volume-generation" aria-label="Generate field from wavefunction">
-    <h4>Generate a field</h4>
+    <h4>Generate from this calculation</h4>
     {!jobId ? <p>Select a parsed calculation to generate a field from its ORCA output.</p> : <>
       {saved && <>
         {toolsLoading && <p role="status"><span className="volume-activity-spinner" aria-hidden="true" />Finding ORCA tools…</p>}
       </>}
-      {loading && <p role="status"><span className="volume-activity-spinner" aria-hidden="true" />{saved ? "Reading saved wavefunction and density records… Large files take longer on first access; later requests reuse the extracted data." : "Checking printed MO and basis data…"}</p>}
-      {preferSaved && <div className="volume-source-unavailable">
-        {!sources.sources.length && <p>No printed coefficients are available. Look for the matching GBW and density records beside this output.</p>}
+      {loading && <p role="status"><span className="volume-activity-spinner" aria-hidden="true" />{saved ? "Finding saved density and orbital records…" : "Checking printed MO and basis data…"}</p>}
+      {preferSaved && !checkSavedAutomatically && <div className="volume-source-unavailable">
+        {!sources.sources.length && <p>Look for the matching density records saved beside this output.</p>}
         {savedAction}
       </div>}
-      {!hidePreselectedDensityPicker && sourcePicker}
+      {!hidePreselectedDensityPicker && !checkSavedAutomatically && sourcePicker}
       {source && !fixedSavedDensity && <p className="volume-generation-source">{[source.reference_type, source.channels.map(item => item.spin === "alpha" ? "α" : item.spin === "beta" ? "β" : item.spin).join(" / "), usable ? "data available" : "needs attention"].filter(Boolean).join(" · ")}</p>}
       {source?.density_context && !compactDensity && <p className="volume-generation-info"><strong>{source.density_context.label}</strong><br />{saved ? source.density_context.scope === "state_averaged" ? "Uses the saved state ensemble identified by this source." : source.density_context.scope === "state_specific" ? "Uses the saved state identified by this source." : "Uses this exact saved source; a state or ensemble is not inferred from its filename." : <>{source.density_context.scope === "state_averaged" ? "Uses the printed weighted state ensemble, not an individual root. " : "Uses the matched selected-state density. "}Available density fields use their full CAS matrices.</>}</p>}
       {source?.representation_note && <p className="volume-generation-diagnostic">{source.representation_note}</p>}
@@ -334,8 +348,8 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
         </fieldset>
       </details>
       </>}
-      {!source && sources?.sources.length ? <p className="volume-generation-hint">{saved ? "Choose the exact density record or orbital set to use." : "Choose an orbital block to see the fields it can generate."}</p> : null}
-      {!preferSaved && savedAction}
+      {!checkSavedAutomatically && !source && sources?.sources.length ? <p className="volume-generation-hint">{saved ? "Choose the density record or orbital set you want to use." : "Choose an orbital block to see the fields it can generate."}</p> : null}
+      {!preferSaved && !checkSavedAutomatically && savedAction}
       <details className="volume-generation-source-details volume-generation-route">
         <summary>Source options</summary>
         <label>Wavefunction source<select aria-label="Wavefunction source" value={sourceChoice} disabled={active || installing} onChange={event => chooseSourceRoute(event.target.value as WavefunctionSourceChoice)}>

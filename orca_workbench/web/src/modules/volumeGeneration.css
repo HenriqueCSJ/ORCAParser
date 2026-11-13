@@ -6,7 +6,7 @@
   position: sticky;
   top: 74px;
   z-index: 12;
-  margin: 14px 0 10px;
+  margin: 12px 16px 10px;
   padding: 14px 16px;
   border: 1px solid var(--line-strong);
   border-left: 4px solid var(--blue);
@@ -30,7 +30,7 @@
 .volume-activity-stage { margin: 8px 0 0; font-size: 12px; line-height: 1.5; }
 .volume-activity-context { margin: 6px 0 0; font-size: 11px; color: #486477; }
 .volume-activity-error { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: #87382b; overflow-wrap: anywhere; }
-.volume-activity-review { margin-top: 8px; }
+.volume-activity-recovery { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .volume-generation-route[open] > label { display: grid; gap: 5px; margin-top: 8px; }
 .volume-generation-fixed-quantity {
   display: grid;

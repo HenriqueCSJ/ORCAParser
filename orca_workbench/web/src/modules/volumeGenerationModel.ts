@@ -20,7 +20,7 @@ export type PrintedWavefunctionSource = {
 };
 export type PrintedWavefunctions = { job_id: string; sources: PrintedWavefunctionSource[]; diagnostics: string[]; source_route?: WavefunctionSourceRoute; toolchain_id?: string };
 export type FieldGenerationRequest = {
-  job_id: string; mo_block_id: string; kind: GeneratedFieldKind;
+  job_id: string; mo_block_id: string; kind: GeneratedFieldKind; result_revision?: number;
   shape: [number, number, number]; padding_angstrom: number; workers: number;
   channel?: string; orbital_index?: number;
   source_route?: WavefunctionSourceRoute; native_source_id?: string; toolchain_id?: string;
@@ -61,6 +61,7 @@ export type FieldGenerationTask = {
 };
 export type VolumeGenerationActivity = {
   jobId: string | null;
+  resultRevision?: number;
   status: FieldGenerationTask["status"] | "submitting" | "cancelling";
   progress: number | null;
   message: string;

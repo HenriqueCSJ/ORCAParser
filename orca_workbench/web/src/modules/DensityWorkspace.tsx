@@ -58,12 +58,14 @@ const NO_SIDECARS: Record<string, unknown>[] = [];
 
 export function DensityWorkspace({
   jobId,
+  resultRevision,
   properties,
   visibleKeys,
   tables,
   buildMoleculeBonds
 }: {
   jobId?: string | null;
+  resultRevision?: number;
   properties: PropertiesResponse | null;
   visibleKeys: string[];
   tables: TableDataset[];
@@ -74,7 +76,8 @@ export function DensityWorkspace({
   const linkedPaths = useMemo(() => sidecars.map(item => String(item.file ?? "")).filter(path => /\.(cube|cub)$/i.test(path)), [sidecars]);
   return (
     <div className="domain-visual-workspace density-workspace">
-      <VolumeWorkspace jobId={jobId} linkedPaths={linkedPaths} />
+      <VolumeWorkspace jobId={jobId} resultRevision={resultRevision ?? properties?.catalog?.revision} linkedPaths={linkedPaths}
+        hasSavedDensity={densityHasSidecarRole(sidecars, "density_container")} />
       {density && <DensityEvidence density={density} sidecars={sidecars} properties={properties} tables={tables} buildMoleculeBonds={buildMoleculeBonds} />}
     </div>
   );

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
 import importlib
@@ -32,6 +33,7 @@ MAX_GENERATION_POINTS = 4_000_000
 
 
 class GenerateFieldRequest(BaseModel):
+    result_revision: Annotated[StrictInt, Field(ge=0)] | None = None
     job_id: str = Field(min_length=1, max_length=200)
     mo_block_id: str = Field(min_length=1, max_length=200)
     kind: FieldKind
@@ -66,6 +68,7 @@ class NativeToolRequest(BaseModel):
 
 
 class NativeSourcesRequest(BaseModel):
+    result_revision: Annotated[StrictInt, Field(ge=0)] | None = None
     toolchain_id: str | None = Field(default=None, max_length=200)
 
 
@@ -222,15 +225,23 @@ class GenerationQueue:
             raise HTTPException(409, "This job did not parse successfully.")
         return job
 
-    def choices(self, job_id: str) -> dict[str, Any]:
+    def _result(self, job_id: str, revision: int | None):
         job = self._job(job_id)
-        return wavefunction_choices(job.result.data, job_id)
+        with getattr(job, "_lock", nullcontext()):
+            if revision is not None and revision != getattr(job, "_result_revision", None):
+                raise HTTPException(409, "The calculation result changed. Open its current orbital source again.")
+            result = job.result
+            if result is None or result.status != "parsed":
+                raise HTTPException(409, "This job does not have a parsed result.")
+        return job, result
+
+    def choices(self, job_id: str, revision: int | None = None) -> dict[str, Any]:
+        _job, result = self._result(job_id, revision)
+        return wavefunction_choices(result.data, job_id)
 
     def submit(self, request: GenerateFieldRequest) -> dict[str, Any]:
-        job = self._job(request.job_id)
-        # Parsed Workbench results are immutable snapshots. Capture this one,
-        # rather than looking up the active job again in the worker thread.
-        result = job.result
+        # Keep this parsed snapshot even if a replacement is published while the task is queued.
+        job, result = self._result(request.job_id, request.result_revision)
         owner = getattr(result, "canonical_calculation", None)
         data = owner.data if owner is not None else result.data
         if request.source_route == "saved":
@@ -264,6 +275,7 @@ class GenerationQueue:
             task = _Generation(uuid4().hex, request.model_dump(),
                                {"job_id": request.job_id, "mo_block_id": request.mo_block_id,
                                 "path": str(job.path), "source_line": selected["source_line"],
+                                "result_revision": request.result_revision,
                                 "reference_type": selected["reference_type"], "snapshot_id": snapshot_id,
                                 "source_route": request.source_route, "orbital_file": selected.get("orbital_file"),
                                 "density_name": selected.get("density_name"), "toolchain_id": request.toolchain_id}, data,
@@ -416,8 +428,8 @@ def install_wavefunction_routes(app: FastAPI, jobs: Any = None, volumes: VolumeS
     app.router.add_event_handler("shutdown", queue.close)
 
     @app.get("/api/jobs/{job_id}/wavefunctions")
-    def list_wavefunctions(job_id: str):
-        return queue.choices(job_id)
+    def list_wavefunctions(job_id: str, revision: int | None = None):
+        return queue.choices(job_id, revision)
 
     @app.get("/api/native-tools")
     def list_native_tools():
@@ -433,7 +445,11 @@ def install_wavefunction_routes(app: FastAPI, jobs: Any = None, volumes: VolumeS
     @app.post("/api/jobs/{job_id}/native-wavefunctions")
     def list_native_wavefunctions(job_id: str, request: NativeSourcesRequest):
         try:
-            return queue.native.list_sources(queue._job(job_id), request.toolchain_id)
+            job, _result = queue._result(job_id, request.result_revision)
+            sources = queue.native.list_sources(job, request.toolchain_id)
+            if request.result_revision is not None:
+                queue._result(job_id, request.result_revision)
+            return sources
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise HTTPException(422, str(exc)) from exc
 

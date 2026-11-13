@@ -6,11 +6,12 @@ export function volumeGenerationActive(activity: VolumeGenerationActivity | null
 }
 
 /** One visible status for the existing generation task; no second polling loop. */
-export function VolumeGenerationStatus({ activity, hasField, onDismiss, onReviewSource }: {
+export function VolumeGenerationStatus({ activity, hasField, onDismiss, onReviewSource, onImport }: {
   activity: VolumeGenerationActivity;
   hasField: boolean;
   onDismiss: () => void;
   onReviewSource?: () => void;
+  onImport?: () => void;
 }) {
   const active = volumeGenerationActive(activity);
   const [now, setNow] = useState(Date.now);
@@ -44,7 +45,9 @@ export function VolumeGenerationStatus({ activity, hasField, onDismiss, onReview
     {activity.message && <p className="volume-activity-stage" role="status" aria-live="polite">{activity.message}</p>}
     {active && hasField && <p className="volume-activity-context">The current field remains displayed while this volume is calculated.</p>}
     {activity.error && <p className="volume-activity-error" role="alert">{activity.error}</p>}
-    {activity.status === "failed" && onReviewSource &&
-      <button className="volume-activity-review" type="button" onClick={onReviewSource}>Review generation source</button>}
+    {activity.status === "failed" && <div className="volume-activity-recovery">
+      {onReviewSource && <button type="button" onClick={onReviewSource}>Review generation source</button>}
+      {onImport && <button type="button" onClick={onImport}>Import a CUBE</button>}
+    </div>}
   </section>;
 }

@@ -34,7 +34,9 @@ const volumeSession = {
   cutoff: "0.002", sign: "positive", opacity: .48, positive: VOLUME_SIGN_COLORS.positive, negative: VOLUME_SIGN_COLORS.negative, showPositive: true, showNegative: true
 };
 
-export function VolumeWorkspace({ linkedPaths = [], jobId }: { linkedPaths?: string[]; jobId?: string | null }) {
+export function VolumeWorkspace({ linkedPaths = [], jobId, resultRevision, hasSavedDensity = false }: {
+  linkedPaths?: string[]; jobId?: string | null; resultRevision?: number; hasSavedDensity?: boolean;
+}) {
   const [fields, setFields] = useState<VolumeMetadata[]>(volumeSession.fields);
   const [activeId, setActiveId] = useState(volumeSession.activeId);
   const [overlayIds, setOverlayIds] = useState<string[]>(volumeSession.overlayIds);
@@ -52,7 +54,8 @@ export function VolumeWorkspace({ linkedPaths = [], jobId }: { linkedPaths?: str
   const [panel, setPanel] = useState("Sources");
   const [sourceMode, setSourceMode] = useState(() => jobId ? "generate" : "import");
   const [generationActivity, setGenerationActivity] = useState<VolumeGenerationActivity | null>(null);
-  const activity = generationActivity?.jobId === (jobId ?? null) ? generationActivity : null;
+  const activity = generationActivity?.jobId === (jobId ?? null)
+    && generationActivity.resultRevision === resultRevision ? generationActivity : null;
   const generating = volumeGenerationActive(activity);
   const [view, setView] = useState("3d");
   const [controlsOpen, setControlsOpen] = useState(true);
@@ -353,13 +356,22 @@ export function VolumeWorkspace({ linkedPaths = [], jobId }: { linkedPaths?: str
     {view === "2d" && sliceError && <p className="volume-error" role="alert">2D section: {sliceError}</p>}
     {mesh?.warnings?.map((warning: string, index: number) => <p key={index} className="volume-error">{warning}</p>)}
     {rangeMode === "manual" && !validRange && <p className="volume-error" role="alert">Color limits must be finite, with minimum below maximum.</p>}
+    {activity && <VolumeGenerationStatus activity={activity} hasField={Boolean(field)} onDismiss={() => setGenerationActivity(null)}
+      onImport={() => {
+        setSourceMode("import"); selectPanel("Sources");
+        sourcesTab.current?.focus();
+      }}
+      onReviewSource={() => {
+        setSourceMode("generate"); selectPanel("Sources");
+        sourcesTab.current?.focus();
+      }} />}
     <div className="scientific-tabs volume-settings-tabs" role="tablist" aria-label="Density controls">{["Sources", "Surface", "Section", "Operations"].map(name => <button key={name} ref={name === "Sources" ? sourcesTab : undefined} role="tab" aria-selected={panel === name && controlsOpen} onClick={() => selectPanel(name)}>{name}</button>)}</div>
     <div className="volume-instrument-layout">
       <aside id="density-settings" className="volume-settings" hidden={!controlsOpen}>
         <div className="volume-control-panel" hidden={panel !== "Sources"}>
           <div className="volume-source-switch" role="group" aria-label="Spatial field source"><button type="button" aria-pressed={sourceMode === "import"} onClick={() => setSourceMode("import")}>Import CUBE</button><button type="button" aria-pressed={sourceMode === "generate"} onClick={() => setSourceMode("generate")}>Generate from output</button></div>
           <div className="volume-generation-container" hidden={sourceMode !== "generate"}>
-            <VolumeGenerationControls key={jobId ?? "no-job"} jobId={jobId} onActivity={setGenerationActivity} onImport={() => setSourceMode("import")} onStart={() => ++selectionEpoch.current} onComplete={(item, ticket, options) => {
+            <VolumeGenerationControls key={`${jobId ?? "no-job"}:${resultRevision ?? "legacy"}`} jobId={jobId} resultRevision={resultRevision} discoverSaved={hasSavedDensity && controlsOpen && panel === "Sources" && sourceMode === "generate"} onActivity={setGenerationActivity} onImport={() => setSourceMode("import")} onStart={() => ++selectionEpoch.current} onComplete={(item, ticket, options) => {
               if (ticket === selectionEpoch.current) {
                 if (options?.appendToScene && item.kind === "orbital") {
                   if (generationScene.current?.ticket !== ticket) {
@@ -447,11 +459,6 @@ export function VolumeWorkspace({ linkedPaths = [], jobId }: { linkedPaths?: str
         </div>}
       </aside>
       <div className="volume-displays">
-        {activity && <VolumeGenerationStatus activity={activity} hasField={Boolean(field)} onDismiss={() => setGenerationActivity(null)}
-          onReviewSource={() => {
-            setSourceMode("generate"); selectPanel("Sources");
-            sourcesTab.current?.focus();
-          }} />}
         {(busy || meshBusy || overlays.pending || (sliceBusy && !slice)) && <div className="volume-display-busy" role="status"><span className="volume-activity-spinner" aria-hidden="true" />{busy || (meshBusy || overlays.pending ? "Building 3D surfaces…" : "Preparing 2D section…")}</div>}
         {!field ? <div className={`volume-empty${generating ? " volume-empty-generating" : ""}`} aria-busy={generating}>{generating ? <><span className="volume-activity-spinner" aria-hidden="true" /><strong>{activity?.status === "cancelling" ? "Cancelling volume…" : "Generating volume…"}</strong><p>The field will open here when ready.</p></> : <><strong>No field loaded</strong><p>{jobId ? "Generate a field from this calculation or open a CUBE file." : "Open a CUBE file to view its field, or select an ORCA output to generate one."}</p></>}</div> : <>
           <div className={`volume-viewports volume-view-${view}`}>

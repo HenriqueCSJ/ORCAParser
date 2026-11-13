@@ -140,6 +140,38 @@ class StubNative:
         self.closed = True
 
 
+def test_saved_source_revision_is_checked_before_and_after_discovery(harness):
+    native = StubNative()
+    h = harness(native=native)
+    h.job._lock = threading.RLock()
+    h.job._result_revision = 1
+    discovery = []
+
+    def list_sources(job, toolchain_id):
+        discovery.append(job._result_revision)
+        if len(discovery) == 1:
+            with job._lock:
+                job._result_revision = 2
+        return {"job_id": job.id, "toolchain_id": toolchain_id, "sources": [native.choice]}
+
+    native.list_sources = list_sources
+    url = "/api/jobs/job-a/native-wavefunctions"
+    assert h.client.post(url, json={"result_revision": 0}).status_code == 409
+    assert discovery == []
+    assert h.client.post(url, json={"result_revision": 1}).status_code == 409
+    options = dict(source_route="saved", mo_block_id="saved-a", native_source_id="saved-a",
+                   toolchain_id="orca-6", kind="spin-density")
+    assert h.client.post("/api/volumes/generate", json=request(**options, result_revision=1)).status_code == 409
+    assert not native.calls
+    response = h.client.post(url, json={"result_revision": 2, "toolchain_id": "orca-6"})
+    assert response.status_code == 200
+    assert response.json()["sources"] == [native.choice]
+    assert discovery == [1, 2]
+    final = finish(h, start(h, **options, result_revision=2))
+    assert final["status"] == "complete"
+    assert final["source"]["result_revision"] == 2
+
+
 def test_native_generation_uses_exact_saved_source_and_shared_cache(harness):
     native = StubNative()
     data = parsed_data()

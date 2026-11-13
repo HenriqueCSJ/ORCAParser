@@ -74,9 +74,13 @@ def native_components(record, channels, overlap, reported_electrons):
         raise ValueError(f"Saved {kind} trace {analytic:.10g} disagrees with the selected state's expected {expected:g}.")
     bounds = {}
     if kind == "electron-density":
-        if weights.min() < -2e-7 or weights.max() > 2 + 2e-7:
-            raise ValueError("Saved electron density exceeds the supported occupation bounds [0,2].")
-        bounds["electron_occupation_range"] = [float(weights.min()), float(weights.max())]
+        lower, upper = float(weights.min()), float(weights.max())
+        if lower < -2e-7 or upper > 2 + 2e-7:
+            raise ValueError(
+                f"Saved electron density failed validation: occupation bounds [0, 2], "
+                f"observed [{lower:.6g}, {upper:.6g}]; AO density trace {analytic:.8g} electrons."
+            )
+        bounds["electron_occupation_range"] = [lower, upper]
     else:
         if weights.min() < -1 - 2e-7 or weights.max() > 1 + 2e-7:
             raise ValueError("Saved spin density exceeds the supported occupation-difference bounds [-1,1].")

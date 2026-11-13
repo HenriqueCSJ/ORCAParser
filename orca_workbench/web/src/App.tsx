@@ -474,7 +474,7 @@ const BUILTIN_WORKBENCH_MODULE_PLUGINS = createWorkbenchModuleRegistry({
     <specialistWorkspaces.populations job={job} tables={tables} properties={properties} visibleKeys={visibleKeys} buildMoleculeBonds={buildGeometryBonds} />
   ),
   renderDensity: ({ properties, visibleKeys, tables, job }) => (
-    <specialistWorkspaces.density jobId={job?.id} properties={properties} visibleKeys={visibleKeys} tables={tables} buildMoleculeBonds={buildGeometryBonds} />
+    <specialistWorkspaces.density jobId={job?.status === "parsed" ? job.id : undefined} resultRevision={job?.result_revision} properties={properties} visibleKeys={visibleKeys} tables={tables} buildMoleculeBonds={buildGeometryBonds} />
   ),
   renderVibrations: ({ properties, visibleKeys, tables }) => (
     <specialistWorkspaces.vibrations

@@ -20,14 +20,14 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
   import React from '/${viteCache}/deps/react.js'; import ReactDOM from '/${viteCache}/deps/react-dom_client.js';
   import {DensityWorkspace} from '/src/modules/DensityWorkspace.tsx'; import '/src/styles.css'; import '/src/workbenchTheme.css';
   function Fixture(){
-    const [job,setJob]=React.useState('A'),[mount,setMount]=React.useState(0),[showEvidence,setShowEvidence]=React.useState(false);
+    const [job,setJob]=React.useState('A'),[mount,setMount]=React.useState(0),[evidenceJob,setEvidenceJob]=React.useState(null);
     const jobs = [['B','Switch fixture job'],['A','Reset fixture to printed job'],['C','Unique printed fixture'],['D','Unique saved fixture'],['E','Orbital-only printed fixture'],[null,'Clear fixture job']];
-    const properties = showEvidence ? {property_keys:['density_analysis'],properties:{density_analysis:{summary:{},sidecar_files:[]}}} : null;
+    const properties = job && evidenceJob === job ? {property_keys:['density_analysis'],properties:{density_analysis:{summary:{},sidecar_files:[{role:'density_container',file:'fixture.densities'}]}}} : null;
     return React.createElement('div',{className:'analysis-stage',style:{height:'100vh'}},
       ...jobs.map(([id,label])=>React.createElement('button',{key:label,onClick:()=>setJob(id)},label)),
       React.createElement('button',{onClick:()=>{setJob(null);setMount(value=>value+1)}},'New empty fixture workspace'),
-      React.createElement('button',{onClick:()=>setShowEvidence(true)},'Load parsed density evidence'),
-      React.createElement(DensityWorkspace,{key:mount,jobId:job,properties,visibleKeys:[],tables:[],buildMoleculeBonds:()=>[]})
+      React.createElement('button',{onClick:()=>setEvidenceJob(job)},'Load parsed density evidence'),
+      React.createElement(DensityWorkspace,{key:mount,jobId:job,resultRevision:job === 'D' ? 3 : undefined,properties,visibleKeys:[],tables:[],buildMoleculeBonds:()=>[]})
     );
   }
   ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Fixture));</script></body></html>`;
@@ -107,7 +107,7 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     const automatic = () => sourceRoute.locator("option:checked").textContent();
     const property = controls.getByLabel("Generated field property", { exact: true });
     const printedBlock = controls.getByLabel("Printed MO block", { exact: true });
-    const findSaved = controls.getByRole("button", { name: "Find saved sources", exact: true });
+    const findSaved = controls.getByRole("button", { name: "Find saved density", exact: true });
     assert.equal(await sourceRoute.inputValue(), "auto");
     assert.equal(await automatic(), "Automatic");
     await printedBlock.waitFor();
@@ -154,12 +154,11 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     assert.equal(nativeToolReads.length, 0);
     assert.equal(nativeRequests.length, 0, "Saved files wait for explicit discovery");
     delayNative = true;
-    await findSaved.click();
-    assert.equal(await sourceRoute.inputValue(), "saved");
-    await wait(() => Boolean(deferredNative));
     await page.getByRole("button", { name: "Load parsed density evidence", exact: true }).click();
     await page.getByText("Parsed density analyses, dipoles and source files", { exact: true }).waitFor();
-    assert.equal(await sourceRoute.inputValue(), "saved", "Late parsed evidence preserves saved source discovery");
+    await wait(() => Boolean(deferredNative));
+    assert.equal(await sourceRoute.inputValue(), "saved", "Late sidecar evidence starts discovery without a separate action");
+    assert.deepEqual(nativeRequests[0], { result_revision: 3 });
     deferredNative();
     deferredNative = null;
     const savedQuantity = controls.locator(".volume-generation-fixed-quantity");
@@ -304,6 +303,9 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     tasks.set("task-4", { ...tasks.get("task-4"), status: "failed", error: "C^T S C validation failed; no field was generated.", message: "Preparation failed" });
     await activity.getByText(/C\^T S C validation failed/).waitFor();
     assert.ok(await activity.isVisible(), "failure details remain visible on Section");
+    await activity.getByRole("button", { name: "Import a CUBE", exact: true }).click();
+    assert.equal(await workspace.getByRole("button", { name: "Import CUBE", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.equal(await requests.length, 4, "Importing after a failure does not resubmit generation");
     await activity.getByRole("button", { name: "Review generation source", exact: true }).press("Enter");
     const sourcesTab = workspace.getByRole("tab", { name: "Sources", exact: true });
     assert.equal(await sourcesTab.getAttribute("aria-selected"), "true");
@@ -329,7 +331,7 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     assert.equal(await controls.getByLabel("Printed MO block").locator('option[value="mo-block-2"]').count(), 0);
     await controls.getByLabel("Wavefunction source", { exact: true }).selectOption("saved");
     await wait(() => deferredNative !== null);
-    await controls.getByText("Reading saved wavefunction and density records… Large files take longer on first access; later requests reuse the extracted data.", { exact: true }).waitFor();
+    await controls.getByText("Finding saved density and orbital records…", { exact: true }).waitFor();
     assert.equal(await controls.getByLabel("Generated field property", { exact: true }).count(), 0, "saved-source extraction does not expose stale printed properties");
     assert.deepEqual(nativeRequests[0], {}, "the backend selects the matching installed ORCA version automatically");
     await controls.getByLabel("Wavefunction source", { exact: true }).selectOption("printed");
