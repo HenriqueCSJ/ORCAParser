@@ -18,8 +18,18 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
   const viteCache = "node_modules/.vite-volume-generation-test";
   const html = `<!doctype html><html><head><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module">
   import React from '/${viteCache}/deps/react.js'; import ReactDOM from '/${viteCache}/deps/react-dom_client.js';
-  import {VolumeWorkspace} from '/src/modules/VolumeWorkspace.tsx'; import '/src/styles.css'; import '/src/workbenchTheme.css';
-  function Fixture(){const [job,setJob]=React.useState('A'),[mount,setMount]=React.useState(0); return React.createElement('div',{className:'analysis-stage',style:{height:'100vh'}},React.createElement('button',{onClick:()=>setJob('B')},'Switch fixture job'),React.createElement('button',{onClick:()=>setJob('A')},'Reset fixture to printed job'),React.createElement('button',{onClick:()=>setJob('C')},'Unique printed fixture'),React.createElement('button',{onClick:()=>setJob('D')},'Unique saved fixture'),React.createElement('button',{onClick:()=>setJob('E')},'Orbital-only printed fixture'),React.createElement('button',{onClick:()=>setJob(null)},'Clear fixture job'),React.createElement('button',{onClick:()=>{setJob(null);setMount(value=>value+1)}},'New empty fixture workspace'),React.createElement(VolumeWorkspace,{key:mount,jobId:job}));}
+  import {DensityWorkspace} from '/src/modules/DensityWorkspace.tsx'; import '/src/styles.css'; import '/src/workbenchTheme.css';
+  function Fixture(){
+    const [job,setJob]=React.useState('A'),[mount,setMount]=React.useState(0),[showEvidence,setShowEvidence]=React.useState(false);
+    const jobs = [['B','Switch fixture job'],['A','Reset fixture to printed job'],['C','Unique printed fixture'],['D','Unique saved fixture'],['E','Orbital-only printed fixture'],[null,'Clear fixture job']];
+    const properties = showEvidence ? {property_keys:['density_analysis'],properties:{density_analysis:{summary:{},sidecar_files:[]}}} : null;
+    return React.createElement('div',{className:'analysis-stage',style:{height:'100vh'}},
+      ...jobs.map(([id,label])=>React.createElement('button',{key:label,onClick:()=>setJob(id)},label)),
+      React.createElement('button',{onClick:()=>{setJob(null);setMount(value=>value+1)}},'New empty fixture workspace'),
+      React.createElement('button',{onClick:()=>setShowEvidence(true)},'Load parsed density evidence'),
+      React.createElement(DensityWorkspace,{key:mount,jobId:job,properties,visibleKeys:[],tables:[],buildMoleculeBonds:()=>[]})
+    );
+  }
   ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Fixture));</script></body></html>`;
   const server = await createServer({ root: webRoot, cacheDir: viteCache, optimizeDeps: { include: ["react", "react-dom/client", "three"] }, server: { host: "127.0.0.1", port: 0 }, plugins: [{ name: "generation-test", configureServer(server) { server.middlewares.use((req, res, next) => { if (req.url !== "/__generation") return next(); res.setHeader("Content-Type", "text/html"); server.transformIndexHtml(req.url, html).then(value => res.end(value)); }); } }] });
   await server.listen();
@@ -143,9 +153,15 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await findSaved.waitFor();
     assert.equal(nativeToolReads.length, 0);
     assert.equal(nativeRequests.length, 0, "Saved files wait for explicit discovery");
-    delayNative = false;
+    delayNative = true;
     await findSaved.click();
     assert.equal(await sourceRoute.inputValue(), "saved");
+    await wait(() => Boolean(deferredNative));
+    await page.getByRole("button", { name: "Load parsed density evidence", exact: true }).click();
+    await page.getByText("Parsed density analyses, dipoles and source files", { exact: true }).waitFor();
+    assert.equal(await sourceRoute.inputValue(), "saved", "Late parsed evidence preserves saved source discovery");
+    deferredNative();
+    deferredNative = null;
     const savedQuantity = controls.locator(".volume-generation-fixed-quantity");
     await savedQuantity.waitFor();
     assert.match(await savedQuantity.innerText(), /Electron density[\s\S]*fixture\.gbw · casscf\.root0\.total[\s\S]*80 × 80 × 80/);

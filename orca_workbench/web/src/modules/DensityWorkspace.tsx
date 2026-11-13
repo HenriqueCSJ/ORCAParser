@@ -54,6 +54,8 @@ import {
 import type { TableDataset } from "../workbenchModules/types";
 
 export type DensityBondBuilder = (atoms: GeometryAtom[], properties: PropertiesResponse | null) => GeometryBond[];
+const NO_SIDECARS: Record<string, unknown>[] = [];
+
 export function DensityWorkspace({
   jobId,
   properties,
@@ -68,19 +70,32 @@ export function DensityWorkspace({
   buildMoleculeBonds: DensityBondBuilder;
 }) {
   const density = getDensityObject(properties);
+  const sidecars = useMemo(() => density ? getArray(density.sidecar_files).filter(isPlainObject) : NO_SIDECARS, [density]);
+  const linkedPaths = useMemo(() => sidecars.map(item => String(item.file ?? "")).filter(path => /\.(cube|cub)$/i.test(path)), [sidecars]);
+  return (
+    <div className="domain-visual-workspace density-workspace">
+      <VolumeWorkspace jobId={jobId} linkedPaths={linkedPaths} />
+      {density && <DensityEvidence density={density} sidecars={sidecars} properties={properties} tables={tables} buildMoleculeBonds={buildMoleculeBonds} />}
+    </div>
+  );
+}
+
+function DensityEvidence({ density, sidecars, properties, tables, buildMoleculeBonds }: {
+  density: Record<string, unknown>;
+  sidecars: Record<string, unknown>[];
+  properties: PropertiesResponse | null;
+  tables: TableDataset[];
+  buildMoleculeBonds: DensityBondBuilder;
+}) {
   const geometrySource = useGeometrySource(tables);
   const { atoms } = geometrySource;
   const bonds = useMemo(() => buildMoleculeBonds(atoms, properties), [atoms, properties, buildMoleculeBonds]);
   const densityTables = tables.filter((table) => keyMatchesView(table.propertyKey, "density"));
-  if (!density) {
-    return <VolumeWorkspace jobId={jobId} />;
-  }
 
   const summary = getRecord(density.summary);
   const dipoles = getArray(density.dipoles).filter(isPlainObject);
   const analyses = buildDensityAnalysisRows(density);
   const formations = getArray(density.mp2_density_formations).filter(isPlainObject);
-  const sidecars = getArray(density.sidecar_files).filter(isPlainObject);
   const stages = summarizeStringList(getArray(summary.stages), analyses.map((row) => row.stage));
   const densityKinds = summarizeStringList(getArray(summary.density_kinds), [
     ...analyses.map((row) => row.density_kind),
@@ -93,8 +108,6 @@ export function DensityWorkspace({
   const densityProtocolManifest = { ...buildDensityVisualizationProtocolManifest(summary, analyses, dipoles, sidecars, trustworthyTriples, densityProtocolRows, densityClaimRouteMatrix), geometry_source: geometrySource.table ? { table_id: geometrySource.table.id, path: geometrySource.table.path, association: "unverified" } : null };
 
   return (
-    <div className="domain-visual-workspace density-workspace">
-      <VolumeWorkspace jobId={jobId} linkedPaths={sidecars.map(item => String(item.file ?? "")).filter(path => /\.(cube|cub)$/i.test(path))} />
       <details className="volume-source-notes"><summary>Parsed density analyses, dipoles and source files</summary>
       <section className="density-hero-panel wb-panel">
         <div className="panel-headline">
@@ -148,7 +161,6 @@ export function DensityWorkspace({
         <DensityClaimRouteMatrixPanel rows={densityClaimRouteRows} manifest={densityClaimRouteMatrix} />
       </ModuleAuditDrawer>
       </details>
-    </div>
   );
 }
 
