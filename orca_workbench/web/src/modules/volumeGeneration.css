@@ -31,6 +31,18 @@
 .volume-activity-context { margin: 6px 0 0; font-size: 11px; color: #486477; }
 .volume-activity-error { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: #87382b; overflow-wrap: anywhere; }
 .volume-activity-recovery { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.volume-generation[hidden] { display: none; }
+.volume-control-panel button.volume-generation-advanced {
+  justify-self: start;
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.volume-generation-advanced::before { content: "▸"; margin-right: 6px; }
+.volume-generation-advanced[aria-expanded="true"]::before { content: "▾"; }
 .volume-generation-route[open] > label { display: grid; gap: 5px; margin-top: 8px; }
 .volume-generation-fixed-quantity {
   display: grid;

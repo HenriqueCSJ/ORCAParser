@@ -47,6 +47,7 @@ export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved,
   const [directory, setDirectory] = useState(""), [distro, setDistro] = useState("");
   const [installing, setInstalling] = useState(false), [installationError, setInstallationError] = useState("");
   const [sourceError, setSourceError] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [loading, setLoading] = useState(false), [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [blockId, setBlockId] = useState("");
@@ -65,6 +66,7 @@ export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved,
   const saved = sourceChoice === "saved";
   const fixedSavedDensity = saved && Boolean(source?.density_name) && source?.available_kinds.length === 1 && kind !== "orbital";
   const hidePreselectedDensityPicker = fixedSavedDensity && kind === "electron-density"
+    && Boolean(source?.native_source_id && source.orbital_file) && sources?.job_id === jobId
     && sources?.sources.filter(item => item.available_kinds.includes("electron-density")).length === 1;
   const compactDensity = hidePreselectedDensityPicker && source?.density_context?.scope !== "state_averaged"
     && source?.density_context?.scope !== "state_specific";
@@ -203,6 +205,7 @@ export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved,
         const candidates = saved && electronDensity.length ? electronDensity : ready;
         const suggested = candidates.length === 1 &&
           (sourceChoice !== "auto" || electronDensity.length === 1) ? candidates[0] : undefined;
+        if (result.job_id !== jobId) throw new Error("The source response belongs to a different calculation. Retry source reading.");
         setSources(result);
         if (suggested) {
           setBlockId(suggested.mo_block_id);
@@ -331,57 +334,61 @@ export function VolumeGenerationControls({ jobId, resultRevision, discoverSaved,
       {kind === "spin-density" && <p className="volume-generation-info">{saved ? "α − β electron density from the selected saved ORCA spin-density record." : <>{source!.density_context ? "α − β electron density from the full printed CAS spin matrix, including off-diagonal terms. " : "α − β electron density from this printed orbital block. "}It can differ from ORCA’s saved binary density; normalization alone does not establish that they are identical.</>}</p>}
       {kind === "orbital" && <OrbitalSelectionControls key={`${sourceChoice}:${blockId}`} channels={source!.channels} selected={orbitals} disabled={active} onChange={setOrbitals} />}
       {invalid && !active && <p className="volume-generation-hint">{invalid}</p>}
-      <button type="button" className="volume-primary" disabled={Boolean(invalid) || active || loading || installing} onClick={generate}>{active ? <><span className="volume-activity-spinner" aria-hidden="true" />{cancelling ? "Cancelling…" : "Calculating volume…"}</> : kind === "orbital" && requests.length > 1 ? `Generate ${requests.length} orbitals` : "Generate field"}</button>
+      <button type="button" className="volume-primary" disabled={Boolean(invalid) || active || loading || installing} onClick={generate}>{active ? <><span className="volume-activity-spinner" aria-hidden="true" />{cancelling ? "Cancelling…" : "Calculating volume…"}</> : kind === "orbital" && requests.length > 1 ? `Generate ${requests.length} orbitals` : hidePreselectedDensityPicker ? "Generate electron density" : "Generate field"}</button>
       {kind === "orbital" && requests.length > 1 && !active && <p className="volume-generation-info">Orbitals are calculated one at a time and added to the same view as they finish.</p>}
-      <details className="volume-generation-grid-details">
-        <summary>Grid settings</summary>
-        <p>Sampling grid · {shape.join(" × ")} · {padding || "?"} Å padding · {workers} CPU workers</p>
-        <fieldset disabled={active} className="volume-generation-grid">
-          <div className="volume-generation-presets" role="group" aria-label="Generation grid presets">{generationPresets.map(preset => <button key={preset.name} type="button" aria-pressed={shape.every(n => n === String(preset.points))} onClick={() => setShape([String(preset.points), String(preset.points), String(preset.points)])}>{preset.name}<span>{preset.points}³</span></button>)}</div>
-          <details className="volume-generation-grid-details"><summary>Grid dimensions & resources</summary>
-            <div className="volume-generation-axes">{["X", "Y", "Z"].map((axis, index) => <label key={axis}>{axis} points<input aria-label={`Generated grid ${axis} points`} type="number" min={8} max={192} step={1} value={shape[index]} onChange={event => setShape(current => current.map((value, i) => i === index ? event.target.value : value) as [string, string, string])} /></label>)}</div>
-            <p>{pointCount == null ? "Enter grid dimensions." : `${pointCount.toLocaleString()} points · ${(pointCount * 8 / 1048576).toFixed(1)} MiB field array`}</p>
-            <label>Padding on each side / Å<input aria-label="Generated grid padding" type="number" min={.1} max={20} step={.5} value={padding} onChange={event => setPadding(event.target.value)} /></label>
-            <label>CPU workers<select aria-label="Generation CPU workers" value={workers} onChange={event => setWorkers(event.target.value)}>{Array.from({ length: 8 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label>
-            <p>Padding surrounds the selected geometry on each side. The field-array size excludes calculation workspace.</p>
-          </details>
-        </fieldset>
-      </details>
       </>}
       {!checkSavedAutomatically && !source && sources?.sources.length ? <p className="volume-generation-hint">{saved ? "Choose the density record or orbital set you want to use." : "Choose an orbital block to see the fields it can generate."}</p> : null}
       {!preferSaved && !checkSavedAutomatically && savedAction}
-      <details className="volume-generation-source-details volume-generation-route">
-        <summary>Source options</summary>
-        <label>Wavefunction source<select aria-label="Wavefunction source" value={sourceChoice} disabled={active || installing} onChange={event => chooseSourceRoute(event.target.value as WavefunctionSourceChoice)}>
-          <option value="auto">Automatic</option><option value="printed">Printed output</option><option value="saved">Saved wavefunction</option>
-        </select></label>
-        {hidePreselectedDensityPicker && sourcePicker}
-      </details>
-      {sources && <details className="volume-generation-source-details"><summary>Source details</summary>
-        {source && <p>{saved ? `Saved orbital file: ${source.orbital_file ?? "not reported"}.${source.density_name ? ` Density record: ${source.density_name}.` : ""}` : `ORCA output line ${source.source_line}.`} Source status: {source.status.replace(/_/g, " ")}.</p>}
-        {compactDensity && source?.density_context && <p>The saved record does not identify a state or ensemble.</p>}
-        {saved && sources.toolchain_id && <p>ORCA installation: {nativeTools?.tools.find(item => item.id === sources.toolchain_id)?.label ?? "automatically selected"}.</p>}
-        {source?.channels.map(item => <p key={item.id}>{item.spin}: {item.orbital_count ?? item.mo_indices.length} orbitals{item.ao_count != null ? `, ${item.ao_count} basis functions` : ""}{item.status ? `, ${item.status}` : ""}{item.missing_coefficient_count ? `, ${item.missing_coefficient_count} missing coefficients` : ""}.</p>)}
-        {[...new Set([...(sources.diagnostics ?? []), ...(source?.diagnostics ?? []), ...(source?.channels.flatMap(item => item.diagnostics ?? []) ?? [])])].map((message, index) => <p key={index}>{message}</p>)}
-        {!loading && !active && <button type="button" className="volume-generation-refresh" onClick={() => setRefresh(value => value + 1)}>Refresh source availability</button>}
-      </details>}
-      {saved && <details className="volume-generation-source-details"><summary>ORCA installation settings</summary>
-          <div className="volume-generation">
-            {Boolean(nativeTools?.tools.length) && <label>ORCA installation<select aria-label="Saved wavefunction ORCA installation" value={toolchainId} disabled={active || installing || loading} onChange={event => { clearSourceSelection(); setToolchainId(event.target.value); }}><option value="">Automatic · match calculation</option>{nativeTools?.tools.map(item => <option key={item.id} value={item.id}>{item.label}{item.version ? " · " + item.version : ""} · {item.transport}</option>)}</select></label>}
-            <p>Use an installed ORCA directory if automatic discovery does not find the required version.</p>
-            <label>ORCA directory<input aria-label="ORCA installation directory" value={directory} disabled={active || installing} onChange={event => setDirectory(event.target.value)} placeholder="Directory containing ORCA tools" /></label>
-            <label>WSL distribution · optional<input aria-label="ORCA WSL distribution" value={distro} disabled={active || installing} onChange={event => setDistro(event.target.value)} placeholder="For an installation inside WSL" /></label>
-            <button type="button" disabled={!directory.trim() || installing || active || loading} onClick={registerInstallation}>{installing ? "Checking installation…" : "Use this installation"}</button>
-            <button type="button" disabled={installing || active || loading || toolsLoading} onClick={() => { clearSourceSelection(); setToolchainId(""); setNativeTools(null); }}>Find installed ORCA tools</button>
-            {nativeTools?.diagnostics.map((message, index) => <p key={index}>{message}</p>)}
-            {installationError && <p className="volume-generation-diagnostic" role="alert">{installationError}</p>}
-          </div>
+      {hidePreselectedDensityPicker && <button type="button" className="volume-generation-advanced"
+        aria-expanded={advancedOpen} aria-controls="volume-generation-advanced-options" onClick={() => setAdvancedOpen(open => !open)}>Advanced settings</button>}
+      <div id="volume-generation-advanced-options" hidden={hidePreselectedDensityPicker && !advancedOpen} className="volume-generation">
+        {usable && <details className="volume-generation-grid-details">
+          <summary>Grid settings</summary>
+          <p>Sampling grid · {shape.join(" × ")} · {padding || "?"} Å padding · {workers} CPU workers</p>
+          <fieldset disabled={active} className="volume-generation-grid">
+            <div className="volume-generation-presets" role="group" aria-label="Generation grid presets">{generationPresets.map(preset => <button key={preset.name} type="button" aria-pressed={shape.every(n => n === String(preset.points))} onClick={() => setShape([String(preset.points), String(preset.points), String(preset.points)])}>{preset.name}<span>{preset.points}³</span></button>)}</div>
+            <details className="volume-generation-grid-details"><summary>Grid dimensions & resources</summary>
+              <div className="volume-generation-axes">{["X", "Y", "Z"].map((axis, index) => <label key={axis}>{axis} points<input aria-label={`Generated grid ${axis} points`} type="number" min={8} max={192} step={1} value={shape[index]} onChange={event => setShape(current => current.map((value, i) => i === index ? event.target.value : value) as [string, string, string])} /></label>)}</div>
+              <p>{pointCount == null ? "Enter grid dimensions." : `${pointCount.toLocaleString()} points · ${(pointCount * 8 / 1048576).toFixed(1)} MiB field array`}</p>
+              <label>Padding on each side / Å<input aria-label="Generated grid padding" type="number" min={.1} max={20} step={.5} value={padding} onChange={event => setPadding(event.target.value)} /></label>
+              <label>CPU workers<select aria-label="Generation CPU workers" value={workers} onChange={event => setWorkers(event.target.value)}>{Array.from({ length: 8 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label>
+              <p>Padding surrounds the selected geometry on each side. The field-array size excludes calculation workspace.</p>
+            </details>
+          </fieldset>
         </details>}
+        <details className="volume-generation-source-details volume-generation-route">
+          <summary>Source options</summary>
+          <label>Wavefunction source<select aria-label="Wavefunction source" value={sourceChoice} disabled={active || installing} onChange={event => chooseSourceRoute(event.target.value as WavefunctionSourceChoice)}>
+            <option value="auto">Automatic</option><option value="printed">Printed output</option><option value="saved">Saved wavefunction</option>
+          </select></label>
+          {hidePreselectedDensityPicker && sourcePicker}
+        </details>
+        {sources && <details className="volume-generation-source-details"><summary>Source details</summary>
+          {source && <p>{saved ? `Saved orbital file: ${source.orbital_file ?? "not reported"}.${source.density_name ? ` Density record: ${source.density_name}.` : ""}` : `ORCA output line ${source.source_line}.`} Source status: {source.status.replace(/_/g, " ")}.</p>}
+          {compactDensity && source?.density_context && <p>The saved record does not identify a state or ensemble.</p>}
+          {saved && sources.toolchain_id && <p>ORCA installation: {nativeTools?.tools.find(item => item.id === sources.toolchain_id)?.label ?? "automatically selected"}.</p>}
+          {source?.channels.map(item => <p key={item.id}>{item.spin}: {item.orbital_count ?? item.mo_indices.length} orbitals{item.ao_count != null ? `, ${item.ao_count} basis functions` : ""}{item.status ? `, ${item.status}` : ""}{item.missing_coefficient_count ? `, ${item.missing_coefficient_count} missing coefficients` : ""}.</p>)}
+          {[...new Set([...(sources.diagnostics ?? []), ...(source?.diagnostics ?? []), ...(source?.channels.flatMap(item => item.diagnostics ?? []) ?? [])])].map((message, index) => <p key={index}>{message}</p>)}
+          {!loading && !active && <button type="button" className="volume-generation-refresh" onClick={() => setRefresh(value => value + 1)}>Refresh source availability</button>}
+        </details>}
+        {saved && <details className="volume-generation-source-details"><summary>ORCA installation settings</summary>
+            <div className="volume-generation">
+              {Boolean(nativeTools?.tools.length) && <label>ORCA installation<select aria-label="Saved wavefunction ORCA installation" value={toolchainId} disabled={active || installing || loading} onChange={event => { clearSourceSelection(); setToolchainId(event.target.value); }}><option value="">Automatic · match calculation</option>{nativeTools?.tools.map(item => <option key={item.id} value={item.id}>{item.label}{item.version ? " · " + item.version : ""} · {item.transport}</option>)}</select></label>}
+              <p>Use an installed ORCA directory if automatic discovery does not find the required version.</p>
+              <label>ORCA directory<input aria-label="ORCA installation directory" value={directory} disabled={active || installing} onChange={event => setDirectory(event.target.value)} placeholder="Directory containing ORCA tools" /></label>
+              <label>WSL distribution · optional<input aria-label="ORCA WSL distribution" value={distro} disabled={active || installing} onChange={event => setDistro(event.target.value)} placeholder="For an installation inside WSL" /></label>
+              <button type="button" disabled={!directory.trim() || installing || active || loading} onClick={registerInstallation}>{installing ? "Checking installation…" : "Use this installation"}</button>
+              <button type="button" disabled={installing || active || loading || toolsLoading} onClick={() => { clearSourceSelection(); setToolchainId(""); setNativeTools(null); }}>Find installed ORCA tools</button>
+              {nativeTools?.diagnostics.map((message, index) => <p key={index}>{message}</p>)}
+              {installationError && <p className="volume-generation-diagnostic" role="alert">{installationError}</p>}
+            </div>
+          </details>}
+        <details className="volume-generation-help"><summary>Output requirements & accuracy</summary>{saved ? <><p>Saved wavefunctions use the matching ORCA installation to read retained orbital and density files. Keep the files associated with the selected calculation together.</p><p>Choose the exact density record or orbital set. State-specific, state-averaged, corrected NEVPT2 and spin-orbit sources are distinct. A total natural-orbital occupation list does not define spin density.</p></> : <><p>For internal generation, the output needs PrintBasis and PrintMOs, or these explicit print flags:</p><pre>{"%output\n  Print[P_Basis] 2\n  Print[P_MOs] 1\nend"}</pre><p>Open and parse the complete output in Workbench. A parser cannot recover coefficients that were never printed.</p><p>SCF fields use the selected orbital occupations. CASSCF fields additionally require the matching full density matrices and state weights. State-specific, corrected NEVPT2 and spin-orbit densities are distinct sources and are never substituted for the printed CAS ensemble.</p></>}</details>
+      </div>
     </>}
     {sourceError && <div className="volume-generation-diagnostic" role="alert"><p>{sourceError}</p><button type="button" disabled={loading || active} onClick={() => {
       if (saved && !nativeTools?.tools.length) { setNativeTools(null); setSourceError(""); }
       else setRefresh(value => value + 1);
     }}>Retry source reading</button></div>}
-    <details className="volume-generation-help"><summary>Output requirements & accuracy</summary>{saved ? <><p>Saved wavefunctions use the matching ORCA installation to read retained orbital and density files. Keep the files associated with the selected calculation together.</p><p>Choose the exact density record or orbital set. State-specific, state-averaged, corrected NEVPT2 and spin-orbit sources are distinct. A total natural-orbital occupation list does not define spin density.</p></> : <><p>For internal generation, the output needs PrintBasis and PrintMOs, or these explicit print flags:</p><pre>{"%output\n  Print[P_Basis] 2\n  Print[P_MOs] 1\nend"}</pre><p>Open and parse the complete output in Workbench. A parser cannot recover coefficients that were never printed.</p><p>SCF fields use the selected orbital occupations. CASSCF fields additionally require the matching full density matrices and state weights. State-specific, corrected NEVPT2 and spin-orbit densities are distinct sources and are never substituted for the printed CAS ensemble.</p></>}</details>
   </div>;
 }

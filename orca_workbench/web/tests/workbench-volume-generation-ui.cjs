@@ -101,7 +101,9 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     const generate = controls.getByRole("button", { name: "Generate field", exact: true });
     const sourceRoute = controls.getByLabel("Wavefunction source", { exact: true });
     const sourceOptions = controls.getByText("Source options", { exact: true });
+    const advanced = controls.getByText("Advanced settings", { exact: true });
     const openSourceOptions = async () => {
+      if (await advanced.isVisible() && !await sourceOptions.isVisible()) await advanced.press("Enter");
       if (!await sourceRoute.isVisible()) await sourceOptions.click();
     };
     const automatic = () => sourceRoute.locator("option:checked").textContent();
@@ -165,12 +167,20 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await savedQuantity.waitFor();
     assert.match(await savedQuantity.innerText(), /Electron density[\s\S]*fixture\.gbw · casscf\.root0\.total[\s\S]*80 × 80 × 80/);
     assert.equal(await property.count(), 0, "A single supported density quantity is not a choice");
-    assert.ok(await generate.isEnabled());
+    const generateDensity = controls.getByRole("button", { name: "Generate electron density", exact: true });
+    assert.ok(await generateDensity.isEnabled());
+    assert.ok(await advanced.isVisible());
+    for (const label of ["Grid settings", "Source options", "Source details", "ORCA installation settings", "Output requirements & accuracy"]) {
+      assert.equal(await controls.getByText(label, { exact: true }).isVisible(), false, label);
+    }
+    assert.ok(await workspace.getByRole("button", { name: "Import CUBE", exact: true }).isVisible());
     const autoSaved = controls.getByLabel("Saved wavefunction source", { exact: true });
     assert.equal(await autoSaved.inputValue(), "saved-total-0");
     assert.equal(await autoSaved.isVisible(), false, "The preselected exact density is summarized, with alternate sources in Source options");
     await openSourceOptions();
     assert.equal(await autoSaved.isVisible(), true, "Alternate saved records remain accessible");
+    await advanced.press("Enter");
+    assert.equal(await autoSaved.isVisible(), false, "Advanced settings can also be closed from the keyboard");
     assert.equal(nativeRequests.length, 1);
     assert.equal(requests.length, 0, "Saved discovery must not start generation");
 
