@@ -7,6 +7,25 @@ import "./volumeGeneration.css";
 
 type WavefunctionSourceChoice = WavefunctionSourceRoute | "auto";
 
+function SavedSourceOptions({ sources }: { sources: PrintedWavefunctions["sources"] }) {
+  const groups = new Map<string, typeof sources>();
+  for (const record of sources) {
+    const label = !record.density_name ? "Orbital sets"
+      : record.available_kinds.includes("electron-density") ? "Electron density records"
+      : record.available_kinds.includes("spin-density") ? "Spin density records" : "Other saved records";
+    const group = groups.get(label) ?? [];
+    group.push(record);
+    groups.set(label, group);
+  }
+  const labels = ["Electron density records", "Spin density records", "Orbital sets", "Other saved records"];
+  return <>{labels.map(label => {
+    const records = groups.get(label);
+    return records && <optgroup key={label} label={label}>
+      {records.map(record => <option key={record.mo_block_id} value={record.mo_block_id}>{generationSourceLabel(record)}</option>)}
+    </optgroup>;
+  })}</>;
+}
+
 type Run = {
   id: string | null; cancelled: boolean; ticket: number; startedAt: number; finishedAt: number | null; description: string;
   requests: FieldGenerationRequest[]; labels: string[]; index: number; completed: number; appendToScene: boolean;
@@ -42,7 +61,13 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
   const source = sources?.sources.find(item => item.mo_block_id === blockId);
   const usable = Boolean(source?.available_kinds.length);
   const saved = sourceChoice === "saved";
-  const findSaved = sourceChoice === "auto" && sources && !loading && !source?.available_kinds.includes("electron-density");
+  const fixedSavedDensity = saved && Boolean(source?.density_name) && source?.available_kinds.length === 1 && kind !== "orbital";
+  const hidePreselectedDensityPicker = fixedSavedDensity && kind === "electron-density"
+    && sources?.sources.filter(item => item.available_kinds.includes("electron-density")).length === 1;
+  const compactDensity = hidePreselectedDensityPicker && source?.density_context?.scope !== "state_averaged"
+    && source?.density_context?.scope !== "state_specific";
+  const findSaved = sourceChoice === "auto" && sources && !loading;
+  const preferSaved = findSaved && !source?.available_kinds.includes("electron-density");
   const request: FieldGenerationRequest = {
     job_id: jobId ?? "", mo_block_id: blockId, kind,
     shape: shape.map(Number) as [number, number, number], padding_angstrom: Number(padding), workers: Number(workers),
@@ -109,14 +134,17 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
     if (!current) { callbacks.current.onActivity(null); return; }
     const multiple = current.requests.length > 1;
     const status = cancelling && active ? "cancelling" : multiple && current.cancelled && !active ? "cancelled" : submitting && !task ? "submitting" : task?.status ?? "failed";
-    const stage = cancelling && active ? multiple ? "Stopping the current orbital; remaining orbitals will not start…" : "Waiting for the current field to stop…" : submitting && !task ? "Submitting field generation…" : completionNote || task?.message || "The generation request could not be started.";
+    const failure = error || (task?.status === "failed" ? task.error ?? "" : "");
+    const stage = cancelling && active ? multiple ? "Stopping the current orbital; remaining orbitals will not start…" : "Waiting for the current field to stop…"
+      : submitting && !task ? "Submitting field generation…"
+      : completionNote || (status === "failed" && failure ? "" : task?.message || "The generation request could not be started.");
     const fraction = task?.status === "running" && Number.isFinite(task.progress) ? Math.max(0, Math.min(1, task.progress)) : null;
     callbacks.current.onActivity({
       jobId: jobId ?? null, status,
       progress: multiple && active ? (current.completed + (fraction ?? 0)) / current.requests.length : fraction,
       message: multiple && active ? `Orbital ${current.index + 1} of ${current.requests.length} · ${current.labels[current.index]} · ${stage}` : stage,
       description: current.description, startedAt: current.startedAt, finishedAt: current.finishedAt,
-      error: error || (task?.status === "failed" ? task.error ?? "" : ""),
+      error: failure,
       cancel: () => { if (live.current && run.current === current) void cancelRun(current); }
     });
   }, [jobId, task, submitting, cancelling, active, completionNote, error]);
@@ -244,28 +272,35 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
     await submitNext(current);
   }
 
+  const savedAction = findSaved && <button type="button" className={!sources.sources.length ? "volume-primary" : undefined}
+    disabled={active} onClick={() => chooseSourceRoute("saved")}>Find saved sources</button>;
+  const sourcePicker = (sources?.sources.length || sourceChoice === "printed") ? <label>
+    {saved ? "Saved density or orbitals" : "Orbital block"}
+    <select aria-label={saved ? "Saved wavefunction source" : "Printed MO block"} value={blockId} disabled={loading || active} onChange={event => {
+      setBlockId(event.target.value); setOrbitals([]);
+      const next = sources?.sources.find(item => item.mo_block_id === event.target.value);
+      if (next && !next.available_kinds.includes(kind)) setKind(next.available_kinds[0] ?? "electron-density");
+    }}>
+      <option value="">{saved ? "Choose a saved record" : "Choose a source block"}</option>
+      {saved ? <SavedSourceOptions sources={sources?.sources ?? []} /> : sources?.sources.map(item => <option key={item.mo_block_id} value={item.mo_block_id}>{generationSourceLabel(item)}</option>)}
+    </select>
+  </label> : null;
+
   return <div className="volume-generation" aria-label="Generate field from wavefunction">
     <h4>Generate a field</h4>
     {!jobId ? <p>Select a parsed calculation to generate a field from its ORCA output.</p> : <>
-      <label>Wavefunction source<select aria-label="Wavefunction source" value={sourceChoice} disabled={active || installing} onChange={event => chooseSourceRoute(event.target.value as WavefunctionSourceChoice)}>
-        <option value="auto">Automatic</option><option value="printed">Printed output</option><option value="saved">Saved wavefunction</option>
-      </select></label>
       {saved && <>
         {toolsLoading && <p role="status"><span className="volume-activity-spinner" aria-hidden="true" />Finding ORCA tools…</p>}
       </>}
       {loading && <p role="status"><span className="volume-activity-spinner" aria-hidden="true" />{saved ? "Reading saved wavefunction and density records… Large files take longer on first access; later requests reuse the extracted data." : "Checking printed MO and basis data…"}</p>}
-      {(sources?.sources.length || sourceChoice === "printed") ? <label>{saved ? "Saved density or orbitals" : "Orbital block"}<select aria-label={saved ? "Saved wavefunction source" : "Printed MO block"} value={blockId} disabled={loading || active} onChange={event => {
-        setBlockId(event.target.value); setOrbitals([]);
-        const next = sources?.sources.find(item => item.mo_block_id === event.target.value);
-        if (next && !next.available_kinds.includes(kind)) setKind(next.available_kinds[0] ?? "electron-density");
-      }}><option value="">{saved ? "Choose a saved density or orbital set" : "Choose a source block"}</option>{sources?.sources.map(item => <option key={item.mo_block_id} value={item.mo_block_id}>{generationSourceLabel(item)}</option>)}</select></label> : null}
-      {source && <p className="volume-generation-source">{[source.reference_type, source.channels.map(item => item.spin === "alpha" ? "α" : item.spin === "beta" ? "β" : item.spin).join(" / "), usable ? "data available" : "needs attention"].filter(Boolean).join(" · ")}</p>}
-      {source?.density_context && <p className="volume-generation-info"><strong>{source.density_context.label}</strong><br />{saved ? source.density_context.scope === "state_averaged" ? "Uses the saved state ensemble identified by this source." : source.density_context.scope === "state_specific" ? "Uses the saved state identified by this source." : "Uses this exact saved source; a state or ensemble is not inferred from its filename." : <>{source.density_context.scope === "state_averaged" ? "Uses the printed weighted state ensemble, not an individual root. " : "Uses the matched selected-state density. "}Available density fields use their full CAS matrices.</>}</p>}
-      {source?.representation_note && <p className="volume-generation-diagnostic">{source.representation_note}</p>}
-      {findSaved && <div className="volume-source-unavailable">
-        {!sources.sources.length && <p>This output has no printed orbitals for field generation.</p>}
-        <button type="button" className={sources.sources.length ? undefined : "volume-primary"} disabled={active} onClick={() => chooseSourceRoute("saved")}>Find saved sources</button>
+      {preferSaved && <div className="volume-source-unavailable">
+        {!sources.sources.length && <p>No printed coefficients are available. Look for the matching GBW and density records beside this output.</p>}
+        {savedAction}
       </div>}
+      {!hidePreselectedDensityPicker && sourcePicker}
+      {source && !fixedSavedDensity && <p className="volume-generation-source">{[source.reference_type, source.channels.map(item => item.spin === "alpha" ? "α" : item.spin === "beta" ? "β" : item.spin).join(" / "), usable ? "data available" : "needs attention"].filter(Boolean).join(" · ")}</p>}
+      {source?.density_context && !compactDensity && <p className="volume-generation-info"><strong>{source.density_context.label}</strong><br />{saved ? source.density_context.scope === "state_averaged" ? "Uses the saved state ensemble identified by this source." : source.density_context.scope === "state_specific" ? "Uses the saved state identified by this source." : "Uses this exact saved source; a state or ensemble is not inferred from its filename." : <>{source.density_context.scope === "state_averaged" ? "Uses the printed weighted state ensemble, not an individual root. " : "Uses the matched selected-state density. "}Available density fields use their full CAS matrices.</>}</p>}
+      {source?.representation_note && <p className="volume-generation-diagnostic">{source.representation_note}</p>}
       {sources && !sources.sources.length && sourceChoice !== "auto" && <div className="volume-source-unavailable" role="status">
         <strong>{saved ? nativeTools?.tools.length ? "No usable saved wavefunction found" : "ORCA installation needed" : "No printed orbital coefficients found"}</strong>
         <p>{saved ? nativeTools?.tools.length ? "Keep the matching orbital and density files beside the output. Source details shows what could be read." : "Choose an ORCA directory under ORCA installation settings." : "Use Saved wavefunction to read the orbital and density files next to this output."}</p>
@@ -273,7 +308,11 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
       </div>}
       {source && !usable && <div className="volume-source-unavailable" role="status"><strong>This block cannot generate a field yet</strong><p>{sourceAvailabilityMessage(source)}</p><p>{sources?.sources.some(item => item.mo_block_id !== blockId && item.available_kinds.length) ? "Choose another available orbital block above, keeping its calculation state in mind." : "Check the source details below. You can also import a grid generated from the matching wavefunction."}</p><button type="button" onClick={onImport}>Import a grid instead</button></div>}
       {usable && <>
-      <label>Property<select aria-label="Generated field property" value={kind} disabled={active} onChange={event => setKind(event.target.value as GeneratedFieldKind)}>{generationKinds.filter(([value]) => source!.available_kinds.includes(value)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      {fixedSavedDensity ? <p className="volume-generation-fixed-quantity">
+        <strong>{kind === "electron-density" ? "Electron density" : "Spin density · α − β"}</strong>
+        {hidePreselectedDensityPicker && source && <span>{generationSourceLabel(source)}</span>}
+        <span>{shape.join(" × ")} sampling grid</span>
+      </p> : <label>Property<select aria-label="Generated field property" value={kind} disabled={active} onChange={event => setKind(event.target.value as GeneratedFieldKind)}>{generationKinds.filter(([value]) => source!.available_kinds.includes(value)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
       {!source!.available_kinds.includes("spin-density") && source!.available_kinds.includes("orbital") && <p className="volume-generation-info">{source!.reference_type === "CASSCF" || saved ? "A matched spin-density source is required; total natural-orbital occupations alone do not determine spin density." : "Spin density is unavailable for this source. See Source details for its reported capabilities."}</p>}
       {kind === "spin-density" && <p className="volume-generation-info">{saved ? "α − β electron density from the selected saved ORCA spin-density record." : <>{source!.density_context ? "α − β electron density from the full printed CAS spin matrix, including off-diagonal terms. " : "α − β electron density from this printed orbital block. "}It can differ from ORCA’s saved binary density; normalization alone does not establish that they are identical.</>}</p>}
       {kind === "orbital" && <OrbitalSelectionControls key={`${sourceChoice}:${blockId}`} channels={source!.channels} selected={orbitals} disabled={active} onChange={setOrbitals} />}
@@ -295,9 +334,18 @@ export function VolumeGenerationControls({ jobId, onStart, onComplete, onActivit
         </fieldset>
       </details>
       </>}
-      {!source && sources?.sources.length ? <p className="volume-generation-hint">{saved ? "Choose a saved density or orbital set to see the fields it can generate." : "Choose an orbital block to see the fields it can generate."}</p> : null}
+      {!source && sources?.sources.length ? <p className="volume-generation-hint">{saved ? "Choose the exact density record or orbital set to use." : "Choose an orbital block to see the fields it can generate."}</p> : null}
+      {!preferSaved && savedAction}
+      <details className="volume-generation-source-details volume-generation-route">
+        <summary>Source options</summary>
+        <label>Wavefunction source<select aria-label="Wavefunction source" value={sourceChoice} disabled={active || installing} onChange={event => chooseSourceRoute(event.target.value as WavefunctionSourceChoice)}>
+          <option value="auto">Automatic</option><option value="printed">Printed output</option><option value="saved">Saved wavefunction</option>
+        </select></label>
+        {hidePreselectedDensityPicker && sourcePicker}
+      </details>
       {sources && <details className="volume-generation-source-details"><summary>Source details</summary>
         {source && <p>{saved ? `Saved orbital file: ${source.orbital_file ?? "not reported"}.${source.density_name ? ` Density record: ${source.density_name}.` : ""}` : `ORCA output line ${source.source_line}.`} Source status: {source.status.replace(/_/g, " ")}.</p>}
+        {compactDensity && source?.density_context && <p>The saved record does not identify a state or ensemble.</p>}
         {saved && sources.toolchain_id && <p>ORCA installation: {nativeTools?.tools.find(item => item.id === sources.toolchain_id)?.label ?? "automatically selected"}.</p>}
         {source?.channels.map(item => <p key={item.id}>{item.spin}: {item.orbital_count ?? item.mo_indices.length} orbitals{item.ao_count != null ? `, ${item.ao_count} basis functions` : ""}{item.status ? `, ${item.status}` : ""}{item.missing_coefficient_count ? `, ${item.missing_coefficient_count} missing coefficients` : ""}.</p>)}
         {[...new Set([...(sources.diagnostics ?? []), ...(source?.diagnostics ?? []), ...(source?.channels.flatMap(item => item.diagnostics ?? []) ?? [])])].map((message, index) => <p key={index}>{message}</p>)}

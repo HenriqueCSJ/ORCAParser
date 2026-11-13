@@ -58,6 +58,7 @@ export function VolumeWorkspace({ linkedPaths = [], jobId }: { linkedPaths?: str
   const [controlsOpen, setControlsOpen] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const workspace = useRef<HTMLElement>(null);
+  const sourcesTab = useRef<HTMLButtonElement>(null);
   const meshCache = useRef<{ key: string; result: VolumeMeshResult } | null>(null);
   const sectionLoader = useRef<ReturnType<typeof createVolumeSectionLoader> | null>(null);
   const [isovalue, setIsovalue] = useState(volumeSession.cutoff);
@@ -352,7 +353,7 @@ export function VolumeWorkspace({ linkedPaths = [], jobId }: { linkedPaths?: str
     {view === "2d" && sliceError && <p className="volume-error" role="alert">2D section: {sliceError}</p>}
     {mesh?.warnings?.map((warning: string, index: number) => <p key={index} className="volume-error">{warning}</p>)}
     {rangeMode === "manual" && !validRange && <p className="volume-error" role="alert">Color limits must be finite, with minimum below maximum.</p>}
-    <div className="scientific-tabs volume-settings-tabs" role="tablist" aria-label="Density controls">{["Sources", "Surface", "Section", "Operations"].map(name => <button key={name} role="tab" aria-selected={panel === name && controlsOpen} onClick={() => selectPanel(name)}>{name}</button>)}</div>
+    <div className="scientific-tabs volume-settings-tabs" role="tablist" aria-label="Density controls">{["Sources", "Surface", "Section", "Operations"].map(name => <button key={name} ref={name === "Sources" ? sourcesTab : undefined} role="tab" aria-selected={panel === name && controlsOpen} onClick={() => selectPanel(name)}>{name}</button>)}</div>
     <div className="volume-instrument-layout">
       <aside id="density-settings" className="volume-settings" hidden={!controlsOpen}>
         <div className="volume-control-panel" hidden={panel !== "Sources"}>
@@ -446,9 +447,13 @@ export function VolumeWorkspace({ linkedPaths = [], jobId }: { linkedPaths?: str
         </div>}
       </aside>
       <div className="volume-displays">
-        {activity && <VolumeGenerationStatus activity={activity} hasField={Boolean(field)} onDismiss={() => setGenerationActivity(null)} />}
+        {activity && <VolumeGenerationStatus activity={activity} hasField={Boolean(field)} onDismiss={() => setGenerationActivity(null)}
+          onReviewSource={() => {
+            setSourceMode("generate"); selectPanel("Sources");
+            sourcesTab.current?.focus();
+          }} />}
         {(busy || meshBusy || overlays.pending || (sliceBusy && !slice)) && <div className="volume-display-busy" role="status"><span className="volume-activity-spinner" aria-hidden="true" />{busy || (meshBusy || overlays.pending ? "Building 3D surfaces…" : "Preparing 2D section…")}</div>}
-        {!field ? <div className={`volume-empty${generating ? " volume-empty-generating" : ""}`} aria-busy={generating}>{generating ? <><span className="volume-activity-spinner" aria-hidden="true" /><strong>{activity?.status === "cancelling" ? "Cancelling volume…" : "Generating volume…"}</strong><p>Evaluating the selected wavefunction on the sampling grid. The field will appear here when ready.</p></> : <><strong>No field loaded</strong><p>Use Sources to generate a field or import a CUBE file.</p></>}</div> : <>
+        {!field ? <div className={`volume-empty${generating ? " volume-empty-generating" : ""}`} aria-busy={generating}>{generating ? <><span className="volume-activity-spinner" aria-hidden="true" /><strong>{activity?.status === "cancelling" ? "Cancelling volume…" : "Generating volume…"}</strong><p>The field will open here when ready.</p></> : <><strong>No field loaded</strong><p>{jobId ? "Generate a field from this calculation or open a CUBE file." : "Open a CUBE file to view its field, or select an ORCA output to generate one."}</p></>}</div> : <>
           <div className={`volume-viewports volume-view-${view}`}>
             {scene && <div className="volume-3d-view" hidden={view !== "3d"}><div className="volume-viewport-heading"><b>3D isosurface</b><span>{displayedCutoff == null ? "No surface displayed" : `|value| = ${volumeNumber(displayedCutoff)} ${field.units}`}{step > 1 ? " · sampled preview" : ""}</span></div>
               <VolumeSurfaceControls field={field} cutoff={isovalue} onCutoff={setIsovalue} sign={sign} onSign={setSign} opacity={opacity} onOpacity={setOpacity} pending={meshBusy || overlays.pending} displayedCutoff={displayedCutoff} />

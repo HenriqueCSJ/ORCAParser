@@ -90,13 +90,18 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await workspace.getByRole("button", { name: "2D section", exact: true }).click(); await sources();
     const generate = controls.getByRole("button", { name: "Generate field", exact: true });
     const sourceRoute = controls.getByLabel("Wavefunction source", { exact: true });
-    const automatic = () => sourceRoute.locator("option:checked").innerText();
+    const sourceOptions = controls.getByText("Source options", { exact: true });
+    const openSourceOptions = async () => {
+      if (!await sourceRoute.isVisible()) await sourceOptions.click();
+    };
+    const automatic = () => sourceRoute.locator("option:checked").textContent();
     const property = controls.getByLabel("Generated field property", { exact: true });
     const printedBlock = controls.getByLabel("Printed MO block", { exact: true });
     const findSaved = controls.getByRole("button", { name: "Find saved sources", exact: true });
     assert.equal(await sourceRoute.inputValue(), "auto");
     assert.equal(await automatic(), "Automatic");
     await printedBlock.waitFor();
+    assert.equal(await sourceRoute.isVisible(), false, "The technical source route starts collapsed");
     assert.equal(await printedBlock.inputValue(), "", "Competing printed choices must remain unselected");
     await findSaved.waitFor();
     assert.equal(nativeToolReads.length, 0);
@@ -125,6 +130,7 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     assert.equal(await sourceRoute.inputValue(), "auto");
     assert.equal(await printedBlock.inputValue(), "", "Automatic does not suggest a non-density source");
     assert.equal(await property.count(), 0);
+    await openSourceOptions();
     await sourceRoute.selectOption("printed");
     await property.waitFor();
     assert.equal(await printedBlock.inputValue(), "mo-block-2", "Explicit Printed retains orbital-only generation");
@@ -140,11 +146,16 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     delayNative = false;
     await findSaved.click();
     assert.equal(await sourceRoute.inputValue(), "saved");
-    await property.waitFor();
-    assert.equal(await property.inputValue(), "electron-density");
+    const savedQuantity = controls.locator(".volume-generation-fixed-quantity");
+    await savedQuantity.waitFor();
+    assert.match(await savedQuantity.innerText(), /Electron density[\s\S]*fixture\.gbw · casscf\.root0\.total[\s\S]*80 × 80 × 80/);
+    assert.equal(await property.count(), 0, "A single supported density quantity is not a choice");
     assert.ok(await generate.isEnabled());
     const autoSaved = controls.getByLabel("Saved wavefunction source", { exact: true });
     assert.equal(await autoSaved.inputValue(), "saved-total-0");
+    assert.equal(await autoSaved.isVisible(), false, "The preselected exact density is summarized, with alternate sources in Source options");
+    await openSourceOptions();
+    assert.equal(await autoSaved.isVisible(), true, "Alternate saved records remain accessible");
     assert.equal(nativeRequests.length, 1);
     assert.equal(requests.length, 0, "Saved discovery must not start generation");
 
@@ -155,10 +166,13 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await findSaved.click();
     await autoSaved.waitFor();
     assert.equal(await autoSaved.inputValue(), "", "Competing saved records require a choice");
+    assert.deepEqual(await autoSaved.locator("optgroup").evaluateAll(nodes => nodes.map(node => node.label)),
+      ["Electron density records", "Spin density records", "Orbital sets"]);
     assert.equal(await property.count(), 0);
     assert.equal(requests.length, 0);
 
     await page.getByRole("button", { name: "Reset fixture to printed job", exact: true }).click();
+    await openSourceOptions();
     await sourceRoute.selectOption("printed");
     nativeRequests.length = 0;
     delayNative = true;
@@ -274,7 +288,11 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     tasks.set("task-4", { ...tasks.get("task-4"), status: "failed", error: "C^T S C validation failed; no field was generated.", message: "Preparation failed" });
     await activity.getByText(/C\^T S C validation failed/).waitFor();
     assert.ok(await activity.isVisible(), "failure details remain visible on Section");
-    await sources();
+    await activity.getByRole("button", { name: "Review generation source", exact: true }).press("Enter");
+    const sourcesTab = workspace.getByRole("tab", { name: "Sources", exact: true });
+    assert.equal(await sourcesTab.getAttribute("aria-selected"), "true");
+    assert.equal(await sourcesTab.evaluate(node => node === document.activeElement), true);
+    assert.equal(await printedBlock.inputValue(), "mo-block-2", "Review preserves the exact failed task source");
     const gridSummary = controls.getByText("Grid settings", { exact: true });
     if (!await gridSummary.evaluate(node => node.parentElement.hasAttribute("open"))) await gridSummary.click();
     await page.screenshot({ path: path.join(output, "generation-controls.png"), fullPage: true });
@@ -287,6 +305,7 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     assert.equal(await activity.isVisible(), false, "a late task response cannot restore stale-job progress");
     assert.equal(await workspace.getByRole("button", { name: "Import CUBE", exact: true }).getAttribute("aria-pressed"), "true", "changing jobs preserves the user's source choice");
     await sources();
+    await openSourceOptions();
     await sourceRoute.selectOption("printed");
     await controls.getByText("Source details", { exact: true }).click();
     await controls.getByText("PrintBasis and PrintMOs are required.", { exact: true }).waitFor();
@@ -318,7 +337,8 @@ const meta = id => ({ id, label: `Fixture ${id}`, kind: "orbital", units: "bohr^
     await wait(async () => await select().inputValue() === "native-generated");
     await sources();
     await nativeSelect.selectOption("saved-spin-0");
-    assert.deepEqual(await controls.getByLabel("Generated field property", { exact: true }).locator("option").evaluateAll(nodes => nodes.map(node => node.value)), ["spin-density"], "exact saved spin records expose their declared property only");
+    assert.equal(await property.count(), 0, "A saved spin record exposes only its declared quantity");
+    assert.match(await savedQuantity.innerText(), /Spin density · α − β/);
     await controls.getByText("α − β electron density from the selected saved ORCA spin-density record.", { exact: true }).waitFor();
     await generate.click(); await wait(() => requests.length === 7);
     assert.equal(requests[6].native_source_id, "saved-spin-0"); assert.equal(requests[6].kind, "spin-density");

@@ -30,6 +30,18 @@
 .volume-activity-stage { margin: 8px 0 0; font-size: 12px; line-height: 1.5; }
 .volume-activity-context { margin: 6px 0 0; font-size: 11px; color: #486477; }
 .volume-activity-error { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: #87382b; overflow-wrap: anywhere; }
+.volume-activity-review { margin-top: 8px; }
+.volume-generation-route[open] > label { display: grid; gap: 5px; margin-top: 8px; }
+.volume-generation-fixed-quantity {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.volume-generation-fixed-quantity strong { color: var(--ink); }
 .volume-activity-failed { border-color: #cb9b8b; border-left-color: #a2503a; background: #fff3ed; color: #733724; }
 .volume-activity-complete { border-color: #91b0a4; border-left-color: #3b775c; background: #f1f7f3; color: #284d3c; }
 .volume-activity-cancelled { border-color: #bcc8cf; background: #f3f5f6; color: #465d6b; }
