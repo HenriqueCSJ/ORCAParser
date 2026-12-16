@@ -693,7 +693,7 @@ export function buildMoleculeViewerGate({
       value: activePropertyScheme ? `${activePropertyScheme.label} ${activePropertyScheme.kind}` : "no active property",
       detail: activePropertyScheme
         ? "Quote the population scheme, net sum, signed scale, mapped atom count, and state that charges/spins are not observables."
-        : "A density/ESP surface requires cube/grid provenance from ORCA plotting utilities, not only elemental colors.",
+        : "Use Densities for a verified electron-density grid. ESP mapping also needs a matching external potential grid.",
       status: propertyStatus
     },
     {

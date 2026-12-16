@@ -1,3 +1,4 @@
+import { fieldGuide } from "./fieldSourceGuidance";
 import { useEffect, useMemo, useState } from "react";
 import { isWorkbenchSnapshot, markWorkbenchSnapshot, memoizeSnapshot } from "../workbenchModules/snapshotMemo";
 import { sourceSnapshotSelector } from "../workbenchModules/sourceSnapshot";
@@ -2018,16 +2019,16 @@ function chargeSpinSurfaceHandoff(activeScheme: ChargeSpinScheme, properties: Pr
   const lowerLabel = activeScheme.label.toLowerCase();
   if (activeScheme.kind === "spin") {
     return {
-      value: hasSpinCube ? "spin-density surface ready" : hasContainer ? "generate SPINDENS cube" : "atom projection only",
+      value: hasSpinCube ? "spin grid listed" : hasContainer ? "check saved spin density" : "atom projection only",
       detail: hasSpinCube
         ? "Pair the local spin-population table with a signed spin-density surface and total-spin diagnostics."
-        : "The current molecular map colors atom-projected spin populations; it is not a spin-density surface until cube/grid provenance is present.",
+        : `This map shows atom-projected populations. ${fieldGuide.spin}`,
       status: hasSpinCube ? "ok" as const : hasContainer ? "warn" as const : "missing" as const
     };
   }
   if (/chelpg|resp|esp/.test(lowerLabel)) {
     return {
-      value: hasDensityCube && hasEspCube ? "ESP mapped surface ready" : hasContainer ? "generate ESP + density cubes" : "ESP-fit charges only",
+      value: hasDensityCube && hasEspCube ? "verify ESP and density grids" : hasContainer ? "check density and supply ESP" : "ESP-fit charges only",
       detail: hasDensityCube && hasEspCube
         ? "An electrostatic-potential view can be mapped onto the density carrier when both cube grids travel with the figure."
         : "ESP-fit atom charges are not the same as an ESP surface; report grid/radius/restraint context and generate compatible density plus potential cubes for surface claims.",
@@ -2035,10 +2036,10 @@ function chargeSpinSurfaceHandoff(activeScheme: ChargeSpinScheme, properties: Pr
     };
   }
   return {
-    value: hasDensityCube ? "density surface separate" : hasContainer ? "density cube can be generated" : "atom-color map only",
+    value: hasDensityCube ? "density surface separate" : hasContainer ? "check saved density in Densities" : "atom-color map only",
     detail: hasDensityCube
       ? "Keep atom-indexed charges separate from electron-density or ESP surfaces; the map remains a population overlay."
-      : "The charge/spin map is an atom-indexed population overlay, not an observable density or ESP surface.",
+      : `This map shows atom-indexed populations. ${fieldGuide.electron}`,
     status: hasDensityCube || hasContainer ? "warn" as const : "missing" as const
   };
 }
@@ -2056,9 +2057,9 @@ function chargeSpinSurfaceReadiness(properties: PropertiesResponse | null) {
     electronDensityCube,
     electrostaticPotentialCube,
     spinDensityCube,
-    densitySource: densitySidecarFile(sidecars, "electron_density_cube", "electron_density_plot", "volumetric_density_cube", "volumetric_density_plot", "density_container") || "no density cube/plot sidecar; generate with ORCA %plots ElDens or orca_plot",
+    densitySource: densitySidecarFile(sidecars, "electron_density_cube", "electron_density_plot", "volumetric_density_cube", "volumetric_density_plot", "density_container") || fieldGuide.electron,
     espSource: densitySidecarFile(sidecars, "electrostatic_potential_cube", "electrostatic_potential_plot") || "no electrostatic-potential cube/plot sidecar; ESP-fit atom charges are not a surface",
-    spinDensitySource: densitySidecarFile(sidecars, "spin_density_cube", "spin_density_plot") || "no spin-density cube/plot sidecar; generate with ORCA %plots SpinDens or orca_plot"
+    spinDensitySource: densitySidecarFile(sidecars, "spin_density_cube", "spin_density_plot") || fieldGuide.spin
   };
 }
 
@@ -2103,17 +2104,17 @@ function buildChargeSpinSurfaceBridgeRows({
       requiredEvidence: "compatible electron-density carrier plus electrostatic-potential cube/plot, grid/radius/restraint context, and total-charge constraint",
       allowedClaim: "Use for electrostatic-potential figures and force-field-facing charge discussion.",
       forbiddenClaim: "Do not use NPA, Mulliken, Loewdin, or Hirshfeld charges as substitutes for an ESP map.",
-      nextAction: readiness.electronDensityCube && readiness.electrostaticPotentialCube ? "Route to Density/Electrostatics surface rendering with shared grid provenance." : "Generate density and ESP cubes before making a surface figure.",
+      nextAction: readiness.electronDensityCube && readiness.electrostaticPotentialCube ? "Route to Density/Electrostatics surface rendering with shared grid provenance." : fieldGuide.esp,
       status: readiness.electronDensityCube && readiness.electrostaticPotentialCube ? "ok" : esp || hasSurfaceCarrier ? "warn" : "missing"
     },
     {
       key: "spin-density-surface-route",
       route: "Spin-density surface route",
       currentEvidence: `${spinRows} atom-projected spin row(s); multiplicity ${formatNullableNumber(multiplicity, 0)}, <S^2> ${formatNullableNumber(s2, 4)}; spin-density grid ${readiness.spinDensityCube ? "ready" : "not confirmed"}`,
-      requiredEvidence: "open-shell context, multiplicity, <S^2> when parsed, signed spin-density cube/plot, and positive/negative isovalue protocol",
+      requiredEvidence: "open-shell context, multiplicity, <S^2> when parsed, signed spin-density grid and positive/negative isovalues",
       allowedClaim: "Use for radical, broken-symmetry, and transition-metal spin-localization figures.",
       forbiddenClaim: "Do not turn atom spin populations into independent local spin quantum numbers.",
-      nextAction: readiness.spinDensityCube ? "Pair local spin rows with signed spin-density rendering and total-spin diagnostics." : "Generate a SpinDens cube/plot before a spin-density surface claim.",
+      nextAction: readiness.spinDensityCube ? "Pair local spin rows with signed spin-density rendering and total-spin diagnostics." : fieldGuide.spin,
       status: readiness.spinDensityCube ? "ok" : spinRows || readiness.densityContainer ? "warn" : "missing"
     },
     {

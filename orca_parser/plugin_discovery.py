@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
-from typing import Iterable, Sequence
+from typing import Sequence
 
 from .job_family_registry import register_calculation_family_plugin
 from .output.csv_section_registry import register_csv_section_plugin
@@ -179,7 +179,14 @@ def get_registered_plugin_bundles() -> tuple[PluginBundle, ...]:
 
 
 def open_reader(plugin_key: str, **options):
-    """Construct a registered file reader with the caller's resource limits."""
+    """Create a file reader from a registered plugin without parsing a text output.
+
+    Use ``with open_reader("binary", index_path=path) as reader:`` for direct
+    ORCA files. The binary factory accepts an optional local SQLite path,
+    session ``capacity`` and ``idle_seconds``. Exit the context or call
+    ``reader.close()`` to release cached sessions. A missing plugin or a
+    plugin without a reader factory raises ValueError.
+    """
     bundle = _REGISTERED_PLUGIN_BUNDLES.get(plugin_key)
     if bundle is None or bundle.reader_factory is None:
         raise ValueError(f"No reader registered for {plugin_key!r}.")

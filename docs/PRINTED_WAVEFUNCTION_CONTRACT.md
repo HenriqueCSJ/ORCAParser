@@ -13,12 +13,11 @@ Electrostatic-potential evaluation is not implemented.
 Original CASSCF matrix-to-orbital association, state averaging and numerical
 validation are described in [CASSCF_FIELDS.md](CASSCF_FIELDS.md).
 
-The preferred route is internal evaluation from complete retained wavefunction
-data. Installing ORCA must not be a prerequisite when the output already
-contains sufficient information. A user-configured ORCA directory is an
-optional future fallback for missing or unsupported data, using compatible
-postprocessing utilities. Selecting that fallback must not silently launch a
-new electronic-structure calculation.
+Workbench can evaluate fields from complete printed data or [saved files](NATIVE_FIELDS.md).
+For saved files it tries the [binary plugin](BINARY_READER.md) first.
+Choose **Source options → Wavefunction source → Printed output** to use the
+printed coefficients even when saved sources exist. Neither direct route
+requires an ORCA installation.
 
 The volumetric viewer generates supported fields internally or imports spatial
 grids, then renders their surfaces and slices. Grid import, field evaluation, mesh extraction, and rendering are
@@ -234,17 +233,16 @@ density, and target positions in atomic units. See
 
 ## Optional ORCA fallback
 
-A configured ORCA directory may later provide `orca_2json`, `orca_2mkl`,
-`orca_plot`, or `orca_vpot` for an explicitly selected input and property.
-`orca_2json` can export basis and MO data from GBW-like containers; density
-matrices require the matching `.densities` data and an explicit request.
-See [export options](https://www.faccts.de/docs/orca/6.1/manual/contents/utilitiesvisualization/orca_2json.html).
+For unsupported saved files or an explicit installation choice, Workbench
+can run `orca_plot` and `orca_2json` on isolated copies. This route requires
+a compatible ORCA version. It extracts parameters for the same field evaluator
+without starting an electronic-structure calculation. See the
+[utility export options](https://www.faccts.de/docs/orca/6.1/manual/contents/utilitiesvisualization/orca_2json.html).
 
-The Workbench must check executable/container compatibility and report exactly
-which route was used. If neither complete printed data nor a compatible
-configured fallback is available, explain the missing data. Do not silently
-change the method, state, geometry, basis, or requested property. This fallback
-is an intended integration, not an existing one-click generation feature.
+The reader choice is visible in **Densities**. Inspect **Source details** for
+the exact file and record. If validation fails, verify the method, state,
+geometry, basis and source files before selecting another record. For ESP,
+import a compatible potential grid. This fallback does not run `orca_vpot`.
 
 ## Required evaluator validation and performance tests
 

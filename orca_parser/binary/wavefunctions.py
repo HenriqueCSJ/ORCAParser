@@ -15,7 +15,11 @@ _PRECISION = {"representation": "float64", "source": "orca_binary", "printed_rou
 
 
 def density_records(menu):
-    """Expose only scalar electron and spin matrices with an established identity."""
+    """Return classified scalar AO records for a density summary.
+
+    Indexed names retain their file spelling. Recovered QD states use
+    synthetic identifiers marked ``recovered=True`` for field selection.
+    """
     if not menu["qd"]:
         return [record for name in menu["matrices"] if (record := classify_density_name(name))]
     records = []
@@ -125,7 +129,15 @@ def _densities(reader, path, g, names):
 
 
 def read_wavefunction(reader, path, *, density_names=None, source_name=None):
-    """Preserve the AO order, units and source type. Retain matrices as NumPy arrays."""
+    """Adapt saved data to the same field source contract as official exports.
+
+    Return the basis with normalized primitive coefficients, coordinates
+    in bohr and NumPy coefficient matrices in the original AO order.
+    A sequence of ``density_names`` selects exact records from the parent
+    GBW's density menu. The first becomes primary. A density-file path
+    requires at least one name. ``source_name`` overrides the source label.
+    Unsupported orbital kinds and unknown density identifiers raise ValueError.
+    """
     if isinstance(density_names, (str, bytes)):
         raise ValueError("Supply a sequence of exact density identifiers.")
     names = list(density_names or ())

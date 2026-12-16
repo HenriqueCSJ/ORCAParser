@@ -23,11 +23,20 @@ from .test_gbw import mock
 
 @pytest.fixture
 def source(tmp_path):
-    path = tmp_path / "one.run.out"
+    return indexed_source(tmp_path / "one.run.out")
+
+
+def indexed_source(path):
+    """Create a matched one-orbital calculation for API and manual examples."""
     path.write_text("Active 0 - 0 ( 1 orbital)\n", encoding="ascii")
     path.with_suffix(".gbw").write_bytes(mock())
-    names = ["one.run.scfp", "one.run.scfr", "Tdens-CAS.mult.2.root.0.p", "Tdens-CAS.mult.2.root.0.r"]
-    header = struct.pack("<I512s", len(names), b"one.run")
+    names = [
+        f"{path.stem}.scfp",
+        f"{path.stem}.scfr",
+        "Tdens-CAS.mult.2.root.0.p",
+        "Tdens-CAS.mult.2.root.0.r",
+    ]
+    header = struct.pack("<I512s", len(names), path.stem.encode("ascii"))
     for i, name in enumerate(names):
         fields = (2, 0, 0, -1, -1, 2, 0) if i >= 2 else (4, -1, -1, -1, -1, -1, -1)
         header += struct.pack(
@@ -81,7 +90,8 @@ def test_plugin_discovery_persistent_and_live_reads(source, monkeypatch):
         live.matrix(file, "one.run.scfp")
 
 
-def test_recovery_uses_printed_window_and_validates_membership(source):
+def make_unindexed(source):
+    """Switch a synthetic indexed fixture to the matching unindexed profile."""
     path = source.with_suffix(".densities")
     info = source.with_suffix(".densitiesinfo")
     info.unlink()
@@ -90,10 +100,10 @@ def test_recovery_uses_printed_window_and_validates_membership(source):
     raw = np.zeros((4 + 6) + 1 + 162, dtype="<f8")
     raw[4] = raw[9] = 1.0
     path.write_bytes(raw.tobytes())
-    source.write_text("""Active 0 - 0 ( 1 orbital)
+    source.write_text(f"""Active 0 - 0 ( 1 orbital)
 BLOCK 0 (Multiplicity 2)
 Root 0: N(occ) = 1.00000
----> stored as one.run.mult.2.iroot.0.QD-NEVPT2.natorbs
+---> stored as {source.stem}.mult.2.iroot.0.QD-NEVPT2.natorbs
 State-specific QD-NEVPT2 population analysis
 BLOCK 0 (Multiplicity 2)
 Root 0:
@@ -102,6 +112,12 @@ MULLIKEN ATOMIC CHARGES AND SPIN DENSITIES
 0 H : 0.000000 1.000000
 Sum of atomic charges : 0.0
 """)
+
+
+def test_recovery_uses_printed_window_and_validates_membership(source):
+    make_unindexed(source)
+    path = source.with_suffix(".densities")
+    info = source.with_suffix(".densitiesinfo")
     with open_reader("binary") as reader:
         assert reader.state(path, 2, 0)["occ"] == [1.0]
         assert reader.summary(path)["qd"]

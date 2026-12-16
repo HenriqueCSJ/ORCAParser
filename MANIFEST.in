@@ -1,0 +1,5 @@
+include README.md LICENSE
+include docs/*.md
+include orca_workbench/PROPERTY_VISUALIZATION_STANDARD.md
+include orca_workbench/web/src/workbenchModules/README.md
+include orca_workbench/web/src/workbenchModules/plugins/README.md

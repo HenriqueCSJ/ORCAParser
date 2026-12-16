@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from setuptools import find_packages, setup
 from setuptools.command.build_py import build_py
 
@@ -8,6 +10,20 @@ class BuildPy(build_py):
     def find_package_modules(self, package, package_dir):
         return [entry for entry in super().find_package_modules(package, package_dir)
                 if entry[1].isidentifier()]
+
+    def build_package_data(self):
+        """Preserve the relative links of the offline manuals in built wheels."""
+        super().build_package_data()
+        manuals = Path(self.build_lib) / "orca_parser" / "_manuals"
+        modules = Path("orca_workbench/web/src/workbenchModules")
+        for source in (
+            Path("README.md"), Path("LICENSE"), *sorted(Path("docs").glob("*.md")),
+            Path("orca_workbench/PROPERTY_VISUALIZATION_STANDARD.md"),
+            modules / "README.md", modules / "plugins" / "README.md",
+        ):
+            target = manuals / source
+            self.mkpath(str(target.parent))
+            self.copy_file(str(source), str(target))
 
 
 HDF5_DEPS = [
@@ -52,7 +68,9 @@ DEV_DEPS = [
 setup(
     name="orca_parser",
     version="1.0.0",
-    description="Modular parser for ORCA quantum chemistry output files",
+    description="Read ORCA text outputs, binary wavefunctions, density matrices and companion files",
+    long_description=Path("README.md").read_text(encoding="utf-8"),
+    long_description_content_type="text/markdown",
     author="Henrique Castro",
     packages=find_packages(exclude=("tests", "tests.*", "build", "build.*")),
     cmdclass={"build_py": BuildPy},

@@ -9,6 +9,11 @@ from .density_reader import read_index
 
 
 def axes_for(g, step=0.17, radius=8.5, center=None):
+    """Return three equally spaced Cartesian axes in bohr.
+
+    The center defaults to the mean atomic position. Round the requested
+    radius to whole grid steps on either side of the center.
+    """
     require(step > 0 and radius > step and radius / step <= 300, "invalid grid")
     center = g.xyz.mean(0) if center is None else np.array(center)
     axis = step * np.arange(-round(radius / step), round(radius / step) + 1)
@@ -16,6 +21,11 @@ def axes_for(g, step=0.17, radius=8.5, center=None):
 
 
 def orbital_grids(g, ids, axes, channel=0):
+    """Evaluate real float64 orbital amplitudes with shape [x, y, z, MO].
+
+    Pass three coordinate axes in bohr and distinct zero-based MO indices
+    in the desired order. Amplitudes are in bohr to the power -3/2.
+    """
     ids = list(ids)
     validate(g, ids, axes, channel)
     result = np.empty((*map(len, axes), len(ids)), dtype=np.float64)
@@ -25,7 +35,11 @@ def orbital_grids(g, ids, axes, channel=0):
 
 
 def spin_weights(g, ids, mult, root):
-    """Check the requested matrix *before* sampling a grid."""
+    """Return the spin trace, omitted norm and MO spin matrix for indexed CAS.
+
+    The selected zero-based columns must span the saved spin density and
+    the trace must agree with multiplicity minus one. Violations raise ValueError.
+    """
     if hasattr(g, "require_state_source"):
         g.require_state_source()
     require(len(g.C) == 1, "SA real, common spatial orbitals required")
@@ -48,18 +62,29 @@ def spin_weights(g, ids, mult, root):
 
 
 def contract(grids, W):
+    """Evaluate the quadratic form of W over the final orbital axis of the grid."""
     a = grids.reshape(-1, len(W))
     return np.einsum("ij,ij->i", a @ W, a).reshape(grids.shape[:-1])
 
 
 def root_spin(g, ids, grids, mult, root):
+    """Return the alpha-minus-beta density, trace, omitted norm and MO weights.
+
+    Use amplitudes in the order of ``ids``. The resulting grid is in
+    electrons per cubic bohr.
+    """
     tr, tail, W = spin_weights(g, ids, mult, root)
     return contract(grids, W), tr, tail, W
 
 
 @contextmanager
 def cube_writer(path, g, axes, label):
-    """Write a CUBE header once, then accept sequential blocks of x planes."""
+    """Yield an append function for consecutive x planes of one new CUBE file.
+
+    Provide three uniform axes in bohr and blocks in x, y, z order.
+    An incomplete field raises ValueError on normal exit. Use a staged
+    destination if partial files must never be visible.
+    """
     nx, ny, nz = map(len, axes)
     with Path(path).open("x", encoding="ascii", newline="\n", buffering=1 << 20) as f:
         f.write(f"{label}\nCoordinates in bohr. Outer X middle Y inner Z. Atomic units.\n")
@@ -147,6 +172,12 @@ def stream_cubes(g, ids, axes, dest, mult=None, root=0, channel=0, spin_only=Fal
 
 
 def sample(g, ids, axes, mult=None, root=0, channel=0):
+    """Return float32 MO grids and optional indexed CAS spin density on axes in bohr.
+
+    MO index and channel are zero-based. The orbital axis comes last.
+    Supplying ``mult`` selects the source spin record for that multiplicity
+    and root. Use ``stream_cubes`` to avoid retaining full grids.
+    """
     ids = list(ids)
     validate(g, ids, axes, channel)
     if mult is not None:

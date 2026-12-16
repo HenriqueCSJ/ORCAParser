@@ -17,14 +17,21 @@ from .orbital_checks import output_for
 from .orca_core import ids
 
 
-def add_pair_options(p):
+def add_pair_options(p, *, extraction=False):
+    """Declare the two mutually exclusive sources of NTO pair assignments."""
     src = p.add_mutually_exclusive_group()
-    src.add_argument("--out", type=Path, help="ORCA text with pair list, or N(occ) for .natorbs extract")
-    src.add_argument("--first-particle", type=int, help="Zero-based first particle MO for mirrored weights")
-    p.add_argument("--threshold", type=float, help="Only with --first-particle (default .001)")
+    text = "Read NTO pairs from this ORCA .out (default matching sibling)."
+    if extraction:
+        text += " For QD .natorbs, check the printed N(occ) values before extraction."
+    src.add_argument("--out", type=Path, help=text)
+    src.add_argument(
+        "--first-particle", type=int, help="Infer mirrored NTO weights from this zero-based first particle MO."
+    )
+    p.add_argument("--threshold", type=float, help="Minimum weight with --first-particle (default 0.001).")
 
 
 def nto_list(g, args):
+    """Check printed NTO pairs or infer them from a specified particle boundary."""
     require(g.kind == "nto", "pairing requires an NTO file")
     if args.first_particle is not None:
         return paired_weights(
@@ -41,55 +48,139 @@ def nto_list(g, args):
 
 
 def emit(data):
+    """Print a JSON report and exit with status 2 for a failed comparison."""
     print(json.dumps(data, indent=2, allow_nan=False))
     if not data.get("ok", True):
         raise SystemExit(2)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("file", type=Path)
-    parser.add_argument("--kind", choices=("auto",) + KINDS, default="auto", help="Semantic override only")
-    parser.add_argument("--allow-ghosts", action="store_true", help="Also allow zero nuclear charge")
+    """Run one orbital command with read-only guards on its source files."""
+    parser = argparse.ArgumentParser(
+        prog="python -m orca_parser.binary.read_gbw",
+        description="Inspect, validate and export saved ORCA orbitals.\nPlace file options before the command.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples\n"
+            "  %(prog)s run.gbw info --mo 0,2:5\n"
+            "  %(prog)s run.s1.nto pairs --out run.out\n"
+            "  %(prog)s run.qro verify --parent run.gbw\n"
+            "  %(prog)s run.gbw extract orbitals.npz --mo 0:3\n"
+            "  %(prog)s run.gbw state state.npz --mult 3 --root 0\n"
+            "  %(prog)s run.gbw grid grids --mo 0 --cube-only"
+        ),
+    )
+    parser.add_argument(
+        "file", type=Path, help="GBW-family orbital container. Use the original GBW for indexed states."
+    )
+    parser.add_argument(
+        "--kind",
+        choices=("auto",) + KINDS,
+        default="auto",
+        metavar="FAMILY",
+        help="Choose auto (default, infer from suffix) or override orbital semantics with "
+        + ", ".join(KINDS)
+        + ".",
+    )
+    parser.add_argument(
+        "--allow-ghosts", action="store_true", help="Accept ghost centers with zero nuclear charge."
+    )
     sub = parser.add_subparsers(dest="action", required=True)
-    info = sub.add_parser("info", help="Show GBW metadata, optionally with requested MOs")
-    info.add_argument("--mo", type=ids)
-    info.add_argument("--roots", action="store_true")
-    info.add_argument("--fast", action="store_true", help="Skip full coefficient scan")
-    pairs = sub.add_parser("pairs", help="Check and list NTO pairs")
+    info = sub.add_parser("info", help="Show basis, orbital and optional state metadata in JSON.")
+    info.add_argument(
+        "--mo",
+        type=ids,
+        help="Include both stored vectors for zero-based indices or inclusive ranges, e.g. 0,2:5.",
+    )
+    info.add_argument(
+        "--roots",
+        action="store_true",
+        help="List indexed CAS roots by multiplicity using the matching density index.",
+    )
+    info.add_argument(
+        "--fast", action="store_true", help="Skip the full coefficient scan for metadata only."
+    )
+    pairs = sub.add_parser("pairs", help="Check and list natural transition orbital (NTO) pairs.")
     add_pair_options(pairs)
-    pairs.add_argument("--channel", type=int)
-    verify = sub.add_parser("verify", help="Compare with text and/or the original GBW metric")
-    verify.add_argument("--out", type=Path)
-    verify.add_argument("--parent", type=Path)
-    for label, help_ in [
-        ("extract", "Selected or full C, vectors, nuclei, and basis to NPZ"),
-        ("state", "One indexed AO density pair to NPZ"),
-        ("grid", "MO amplitudes and optional spin sampled from selected MOs"),
+    pairs.add_argument(
+        "--channel",
+        type=int,
+        help="With --first-particle, choose 0 for spatial or alpha (default), 1 for beta.",
+    )
+    verify = sub.add_parser("verify", help="Validate against ORCA text, the original GBW metric or both.")
+    verify.add_argument(
+        "--out",
+        type=Path,
+        help="Compare NTO, QRO or QD .natorbs with ORCA text. Defaults to the matching .out when --parent is absent.",
+    )
+    verify.add_argument(
+        "--parent",
+        type=Path,
+        help="Check basis and orbital orthonormality against a separate original GBW.",
+    )
+    for label, description in [
+        ("extract", "Export coefficients, vectors, atoms and basis to NPZ (default all MOs and channels)."),
+        ("state", "Export an indexed CAS charge and spin matrix pair using .densities and .densitiesinfo."),
+        (
+            "grid",
+            "Sample orbital amplitudes (default channel 0). Add indexed CAS spin with both --mult and --root.",
+        ),
     ]:
-        op = sub.add_parser(label, help=help_)
-        op.add_argument("dest", type=Path)
+        op = sub.add_parser(label, help=description, description=description)
+        op.add_argument(
+            "dest",
+            type=Path,
+            help="New directory for grids and sampling.json." if label == "grid" else "New .npz file.",
+        )
         if label != "extract":
-            op.add_argument("--mult", type=int, required=label == "state")
-            op.add_argument("--root", type=int, default=None)
+            op.add_argument(
+                "--mult",
+                type=int,
+                required=label == "state",
+                help="Spin multiplicity of the indexed state. Requires --root.",
+            )
+            op.add_argument(
+                "--root",
+                type=int,
+                required=label == "state",
+                help="Root number as stored in the density index. Requires --mult.",
+            )
         if label != "state":
             which = op.add_mutually_exclusive_group(required=label == "grid")
-            which.add_argument("--mo", type=ids, help="Zero-based inclusive indices, e.g. 2,3 or 2:7")
-            which.add_argument("--pair", type=int, help="One-based NTO pair number")
-            add_pair_options(op)
+            which.add_argument(
+                "--mo", type=ids, help="Select zero-based MO indices and inclusive ranges, e.g. 2,3 or 2:7."
+            )
+            which.add_argument(
+                "--pair", type=int, help="Select a one-based NTO pair number from the pairs command."
+            )
+            add_pair_options(op, extraction=label == "extract")
             op.add_argument(
-                "--channel", type=int, help="0 spatial/alpha, 1 beta. Default all in extract, 0 in grid"
+                "--channel",
+                type=int,
+                help="Choose 0 for spatial or alpha, 1 for beta. With --pair, use only with --first-particle.",
             )
         if label == "grid":
-            op.add_argument("--step", type=float, default=0.14, help="bohr")
-            op.add_argument("--radius", type=float, default=11.2, help="half-width, bohr")
-            op.add_argument("--center-atom", type=int, help="Zero based; default is geometric center")
-            fmt = op.add_mutually_exclusive_group()
-            fmt.add_argument("--cube", action="store_true", help="Also write individual .cube files")
-            fmt.add_argument(
-                "--cube-only", action="store_true", help="Stream CUBEs directly without generating fields.npz"
+            op.add_argument("--step", type=float, default=0.14, help="Grid spacing in bohr (default 0.14).")
+            op.add_argument(
+                "--radius", type=float, default=11.2, help="Grid half-width in bohr (default 11.2)."
             )
-            op.add_argument("--spin-only", action="store_true", help="Omit MO cubes")
+            op.add_argument(
+                "--center-atom",
+                type=int,
+                help="Center on this zero-based atom index (default geometric center).",
+            )
+            fmt = op.add_mutually_exclusive_group()
+            fmt.add_argument(
+                "--cube", action="store_true", help="Write individual CUBE files alongside fields.npz."
+            )
+            fmt.add_argument(
+                "--cube-only", action="store_true", help="Stream CUBE files without writing fields.npz."
+            )
+            op.add_argument(
+                "--spin-only",
+                action="store_true",
+                help="Omit MO cubes. Requires a state, selected MOs and --cube or --cube-only.",
+            )
     args = parser.parse_args()
     refs = [args.file]
     if args.action == "state" or (args.action == "grid" and args.mult is not None and args.root is not None):
@@ -103,6 +194,7 @@ def main():
 
 
 def execute(args, validate):
+    """Load the requested orbital container and validate inputs before publishing exports."""
     g = read(
         args.file,
         kind=args.kind,
@@ -242,6 +334,7 @@ def execute(args, validate):
 
 
 def write_grid(args, g, axes, d, pair_meta):
+    """Write selected grid files and return the sampling report for the staged directory."""
     if args.cube_only:
         metrics = stream_cubes(g, args.mo, axes, d, args.mult, args.root, args.channel, args.spin_only)
         report = dict(

@@ -1,3 +1,4 @@
+import { fieldGuide } from "./fieldSourceGuidance";
 import { useEffect, useMemo, useState } from "react";
 
 import type { PropertiesResponse } from "../api";
@@ -184,7 +185,7 @@ function DensityVisualizationProtocolPanel({
       <div className="panel-headline">
         <div>
           <p className="eyebrow">Density visualization protocol</p>
-          <h3>Surface-ready density provenance</h3>
+          <h3>Density sources and field generation</h3>
         </div>
         <button type="button" onClick={() => downloadFile("orca-density-visualization-protocol.json", "application/json", manifestText)}>
           Export density protocol
@@ -270,7 +271,7 @@ function DensitySurfaceReadinessPanel({
     <div className="panel-headline compact"><div><p className="eyebrow">Density files</p><h3>Volumetric sources and availability</h3></div>
       <span className="density-badge">{linkedVolumes.length} linked volume types</span>
     </div>
-    <p className="scientific-context">This panel lists parser-linked files. It does not render a density surface. Open a linked volume in a compatible molecular viewer. Spatial density rendering is not available in this panel.</p>
+    <p className="scientific-context">This list shows linked files only. Spatial density rendering is not available in this panel. Use Generate from output above, or import a matching CUBE. {fieldGuide.inspect}</p>
     <div className="density-artifact-grid">{artifacts.map((artifact) => <article className={`density-artifact-card ${artifact.ready ? "ready" : "warn"}`} key={artifact.key}>
       <strong>{artifact.label}</strong><span>{artifact.detail}</span><small>{artifact.ready ? "Linked by the parsed result" : "No linked file identified"}</small>
     </article>)}</div>
@@ -280,7 +281,7 @@ function DensitySurfaceReadinessPanel({
       </select></label>
       <button type="button" onClick={() => void copySourcePath()}>Copy source path</button>
       <code>{String(selected.file)}</code><span role="status">{copyStatus}</span>
-    </div> : <p className="quiet-text">No source files were linked in this result. Load the calculation's density or volume sidecars before surface inspection.</p>}
+    </div> : <p className="quiet-text">No files are linked in this result. Check Source options for a saved wavefunction or a complete printed source.</p>}
     <button type="button" disabled={!files.length} onClick={() => downloadFile("orca-density-linked-files.json", "application/json", JSON.stringify(files, null, 2))}>Export linked files JSON</button>
   </section>;
 }
@@ -479,12 +480,12 @@ function buildDensityClaimRouteRows(
       status: routeStatus(electronReady, containerReady || analysisCount > 0),
       claimTarget: "Total or method-qualified electron-density isosurface",
       currentEvidence: electronReady
-        ? `Electron-density volume artifact ready: ${electronArtifact?.detail || "cube/plot sidecar"}.`
-        : `Source ${sourceName}; ${containerReady ? "density container present" : "density container missing"}; ${analysisCount} analysis pass(es).`,
-      requiredEvidence: "Density source, cube/plt/grid file, isovalue, opacity/color scale, source density, and ORCA plot keyword such as ELDENS.",
+        ? `Linked density grid to verify: ${electronArtifact?.detail || "cube/plot sidecar"}.`
+        : `Check ${sourceName} against this calculation. Density container ${containerReady ? "listed" : "unlisted"}. ${analysisCount} analysis pass(es).`,
+      requiredEvidence: "Exact density record or printed block, generation method, grid, isovalue, opacity and color scale. Include ELDENS or its variant for external plots.",
       allowedLanguage: "Allowed: electron-density isosurface of the stated SCF/MP2/state density at the reported isovalue.",
       forbiddenLanguage: "Forbidden: atom-charge map, dipole arrow, or orbital lobe presented as an electron-density surface.",
-      handoff: "Generate or load Gaussian_Cube/gOpenMol grid; send density kind, grid, isovalue, palette, and source GBW/container to the molecular viewer."
+      handoff: fieldGuide.electron
     },
     {
       key: "spin-density-surface-route",
@@ -492,12 +493,12 @@ function buildDensityClaimRouteRows(
       status: routeStatus(spinReady, hasOpenShellContext),
       claimTarget: "Signed spin-density localization in an open-shell density",
       currentEvidence: spinReady
-        ? `Spin-density volume artifact ready: ${spinArtifact?.detail || "signed cube/plot sidecar"}.`
+        ? `Linked spin grid to verify: ${spinArtifact?.detail || "signed cube/plot sidecar"}.`
         : `Open-shell cues ${hasOpenShellContext ? "present" : "not resolved"}; multiplicity ${multiplicity ?? "unknown"}; <S^2> ${s2 ?? "unknown"}.`,
-      requiredEvidence: "Open-shell context, multiplicity, <S^2> or spin diagnostic when available, signed spin-density cube/plt, and positive/negative isovalues.",
+      requiredEvidence: "Open-shell context, multiplicity, <S^2> or spin diagnostic when available, signed spin-density grid and positive/negative isovalues.",
       allowedLanguage: "Allowed: positive and negative spin-density lobes in the selected unrestricted/open-shell density.",
       forbiddenLanguage: "Forbidden: atom spin populations or local-spin labels shown as if they were a spin-density surface.",
-      handoff: "Render both signs with separate colors and include multiplicity, <S^2>, density kind, and isovalue in the figure metadata."
+      handoff: fieldGuide.spin
     },
     {
       key: "esp-mapped-surface-route",
@@ -531,10 +532,10 @@ function buildDensityClaimRouteRows(
       status: routeStatus(hasMethodQualifiedDensity && analysisCount > 0, analysisCount > 0 || containerReady),
       claimTarget: "SCF, MP2 relaxed/unrelaxed, MDCI, AutoCI, state, or transition density used by name",
       currentEvidence: `${analysisCount} analysis pass(es); density kinds ${densityKindEvidence}; source density ${sourceDensity || "not reported"}.`,
-      requiredEvidence: "SCF/MP2 relaxed/unrelaxed/final density provenance, ORCA plot command such as ELDENS, ELDENSMP2RE, ELDENSMP2UR, SPINDENSMP2RE, and analysis pass.",
+      requiredEvidence: "Selected density identifier, SCF or correlated method, relaxation state, analysis pass and plot command if an ORCA utility was used.",
       allowedLanguage: "Allowed: density surface for the explicitly named method and relaxation/state route.",
       forbiddenLanguage: "Forbidden: generic 'the density' when multiple density kinds, relaxed/unrelaxed variants, or state densities were parsed.",
-      handoff: "Preserve the ORCA plot keyword, density file suffix, analysis-pass stage, and parser section in the exported protocol."
+      handoff: "Record the reader, density name, analysis stage and parser section. Include the plot keyword for an external grid."
     },
     {
       key: "population-link-route",
@@ -583,7 +584,7 @@ function buildDensityClaimRouteMatrixManifest(
       "Electron density, spin density, electrostatic potential, density differences, and atom-population overlays are different scientific objects.",
       "An atom-color map is not a density, ESP, or spin-density surface; volumetric claims require cube/plt/grid evidence.",
       "ESP mapped surfaces require compatible density-carrier and potential grids, fixed palette limits, and reported potential range.",
-      "Method-qualified densities must keep the ORCA plot keyword and relaxed/unrelaxed/state provenance with the figure."
+      "Keep the density identifier, method, state and relaxation treatment with the figure. Include the ORCA plot keyword when used."
     ],
     researchAnchors: [
       "ORCA 6.1 plotting manual: ELDENS and SPINDENS are distinct plot quantities; post-HF densities use method-qualified ELDENS*/SPINDENS* keywords and cube/gOpenMol formats.",
@@ -617,7 +618,6 @@ function buildDensityVisualizationProtocolRows(
     ...dipoles.map((row) => row.density_kind)
   ]);
   const sourceDensity = densityInputFileName(analyses);
-  const sourceName = densitySurfaceSourceName(analyses, sidecars);
   const electronArtifact = artifactMap.get("electron-density");
   const spinArtifact = artifactMap.get("spin-density");
   const espArtifact = artifactMap.get("esp");
@@ -636,29 +636,29 @@ function buildDensityVisualizationProtocolRows(
     {
       key: "cube-grid-readiness",
       label: "Cube/grid readiness",
-      value: `${readyArtifacts.length}/${artifacts.length} artifact(s) ready`,
-      detail: `Container ${containerReady ? "ready" : "needed"}; grid defaults to 100 x 100 x 100 and Gaussian_Cube for portable surface handoff.`,
+      value: `${readyArtifacts.length}/${artifacts.length} file types linked`,
+      detail: `Density container ${containerReady ? "listed" : "unlisted"}. Generated fields are separate from linked files. Verify the actual grid before export.`,
       status: readyArtifacts.some((artifact) => artifact.kind === "volume") ? "ok" : containerReady ? "warn" : "missing"
     },
     {
       key: "electron-density-surface",
       label: "Electron-density surface",
-      value: electronArtifact?.ready ? "cube/plot ready" : "generate ELDENS cube",
-      detail: "Use ELDENS for total SCF density; switch to method-qualified ELDENSMP2RE, ELDENSMP2UR, ELDENSMDCI, or ELDENSAUTOCI when that density is the scientific object.",
+      value: electronArtifact?.ready ? "grid file listed" : "check electron-density records",
+      detail: fieldGuide.electron,
       status: densityArtifactStatus(electronArtifact, containerReady ? "warn" : "missing")
     },
     {
       key: "spin-density-surface",
       label: "Spin-density surface",
-      value: spinArtifact?.ready ? "signed cube/plot ready" : "generate SPINDENS when open-shell",
-      detail: "Render positive and negative spin-density lobes separately; pair the image with multiplicity, <S^2>, and density kind before local-spin language.",
+      value: spinArtifact?.ready ? "spin grid listed" : "check spin-density records",
+      detail: fieldGuide.spin,
       status: densityArtifactStatus(spinArtifact, densityKinds.toLowerCase().includes("spin") ? "missing" : "warn")
     },
     {
       key: "esp-mapped-surface",
       label: "ESP mapped surface",
       value: espArtifact?.ready ? "potential cube ready" : "needs ESP cube plus density carrier",
-      detail: "Map electrostatic potential onto the chosen electron-density surface only when both the carrier density cube and the potential cube have matching grid provenance.",
+      detail: fieldGuide.esp,
       status: espArtifact?.ready && electronArtifact?.ready ? "ok" : electronArtifact?.ready ? "warn" : "missing"
     },
     {
@@ -678,9 +678,9 @@ function buildDensityVisualizationProtocolRows(
     {
       key: "plot-recipe",
       label: "Plot recipe",
-      value: `orca_plot ${sourceName} -i`,
-      detail: "Export the exact plot command, Gaussian_Cube format, isovalue 0.001 au default, grid, palette, and source gbw/density container with the report.",
-      status: sourceName ? "ok" : "missing"
+      value: "Generate from output",
+      detail: `${fieldGuide.saved} ${fieldGuide.printed}`,
+      status: containerReady ? "warn" : "missing"
     },
     {
       key: "viewer-export-handoff",
@@ -777,7 +777,7 @@ function buildDensityVisualizationProtocolManifest(
         "Electron density and spin density answer different questions; spin-density surfaces must be tied to open-shell diagnostics and should normally show both signs.",
         "ESP mapped surfaces require a potential cube and a carrier density surface with compatible grid provenance.",
         "Atom-colored population overlays are not density, spin-density, or ESP surfaces unless a separate volumetric artifact supports that claim.",
-        "Post-HF density plots need method-qualified ORCA plot commands such as ELDENSMP2RE, ELDENSMP2UR, ELDENSMDCI, or related spin-density variants when available."
+        "Use the exact method-qualified density. The default grid and isovalue in this recipe are suggestions. Record the actual field settings."
       ],
       exports: [
         "orca-density-visualization-protocol.json",
@@ -807,17 +807,17 @@ function densityRecommendedSurfaces(sourceName: string): DensityProtocolSurface[
     {
       key: "electron-density",
       label: "Electron density surface",
-      command: `orca_plot ${sourceName} -i -> ELDENS or method-qualified ELDENS* -> Gaussian_Cube`,
+      command: `${fieldGuide.electron} Optional external route: orca_plot ${sourceName} -i -> ELDENS or method-qualified ELDENS* -> Gaussian_Cube`,
       format: "Gaussian_Cube",
       isovalue: 0.001,
       grid: "100 x 100 x 100",
       palette: "sequential density",
-      caveat: "Use the density keyword matching the interpreted wavefunction or correlated density."
+      caveat: "Use the matching saved record or printed block. Verify the density keyword for external plots."
     },
     {
       key: "spin-density",
       label: "Spin density both signs",
-      command: `orca_plot ${sourceName} -i -> SPINDENS or method-qualified SPINDENS* -> Gaussian_Cube`,
+      command: `${fieldGuide.spin} Optional external route: orca_plot ${sourceName} -i -> SPINDENS or method-qualified SPINDENS* -> Gaussian_Cube`,
       format: "Gaussian_Cube",
       isovalue: 0.001,
       grid: "100 x 100 x 100",
@@ -827,7 +827,7 @@ function densityRecommendedSurfaces(sourceName: string): DensityProtocolSurface[
     {
       key: "esp-mapped-density",
       label: "ESP mapped density surface",
-      command: `orca_plot ${sourceName} -i -> ELDENS carrier + ESP cube -> molecular viewer color map`,
+      command: `${fieldGuide.esp} External example: orca_plot ${sourceName} -i -> ELDENS carrier + ESP cube -> molecular viewer color map`,
       format: "Gaussian_Cube",
       isovalue: 0.001,
       grid: "100 x 100 x 100",
@@ -850,7 +850,7 @@ function buildDensityArtifactCards(
       kind: "container",
       ready: densityHasSidecarRole(sidecars, "density_container") || summary.has_density_container === true,
       detail: densitySidecarFile(sidecars, "density_container") || "not found",
-      note: sourceDensity ? `source density ${sourceDensity}` : "required for orca_plot density extraction"
+      note: sourceDensity ? `source density ${sourceDensity}` : "Pair the density file with its original GBW to generate saved fields."
     },
     {
       key: "index",
@@ -858,14 +858,14 @@ function buildDensityArtifactCards(
       kind: "container",
       ready: densityHasSidecarRole(sidecars, "density_container_index") || summary.has_density_container_index === true,
       detail: densitySidecarFile(sidecars, "density_container_index") || "not found",
-      note: "lists stored SCF, spin, MP2, state, or transition densities"
+      note: "Lists stored records for indexed files. Supported unindexed QD recovery requires a matching GBW and output."
     },
     {
       key: "electron-density",
       label: "Electron-density cube/plot",
       kind: "volume",
       ready: densityHasAnySidecarRole(sidecars, ["electron_density_cube", "electron_density_plot", "volumetric_density_cube", "volumetric_density_plot"]),
-      detail: densitySidecarFile(sidecars, "electron_density_cube", "electron_density_plot", "volumetric_density_cube", "volumetric_density_plot") || "generate cube/plt",
+      detail: densitySidecarFile(sidecars, "electron_density_cube", "electron_density_plot", "volumetric_density_cube", "volumetric_density_plot") || "check electron-density records",
       note: "isosurface carrier for density and ESP maps"
     },
     {
@@ -894,6 +894,8 @@ function densityInputFileName(analyses: Record<string, unknown>[]) {
 }
 
 function densitySurfaceSourceName(analyses: Record<string, unknown>[], sidecars: Record<string, unknown>[]) {
+  const gbw = densitySidecarFile(sidecars, "saved_wavefunction");
+  if (gbw) return gbw;
   const densityFile = densityInputFileName(analyses);
   if (densityFile && densityFile !== "N/A") {
     const stem = densityFile.replace(/\.(scfp|scfr|pmp2re|pmp2ur|rmp2re|rmp2ur)$/i, ".gbw");

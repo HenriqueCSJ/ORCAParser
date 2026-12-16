@@ -1,3 +1,4 @@
+import { isOrbitalSourceCandidate } from "./fieldSourceGuidance";
 import type { OrbitalPoint, SpinChannel } from "../workbenchDomain";
 import { HARTREE_TO_EV } from "../workbenchDomain";
 import type { TableDataset } from "../workbenchModules/types";
@@ -154,7 +155,7 @@ export function orbitalExportRow(orbital: OrbitalPoint) {
 export function orbitalSurfaceEvidence(paths: string[]) {
   const volumes = paths.filter(path => /\.(cube|cub|plt)$/i.test(path));
   const candidates = volumes.filter(isOrbitalSurfaceArtifact);
-  const wavefunctions = paths.filter(path => /\.(gbw|molden|molden\.input|mkl)$/i.test(path));
+  const wavefunctions = paths.filter(isOrbitalSourceCandidate);
   return {
     volumes, candidates, wavefunctions,
     unrelatedVolumes: volumes.filter(path => !candidates.includes(path)),
@@ -162,10 +163,10 @@ export function orbitalSurfaceEvidence(paths: string[]) {
     selectedOrbitalVerified: false,
     status: (candidates.length || wavefunctions.length ? "generate" : "blocked") as "generate" | "blocked",
     explanation: candidates.length
-      ? "Orbital-like volume files are listed; association to this orbital, source block and geometry is unverified. Inspect them externally."
+      ? "Check the orbital index, spin channel, source block and geometry before importing a candidate orbital CUBE in Densities."
       : volumes.length
         ? "Listed volume files are not identified as this orbital. A density or ESP cube does not establish orbital availability."
-        : "No orbital volume is linked. Generate or attach the correct orbital and geometry before surface inspection."
+        : "No orbital volume is linked to this selection. Check the matching wavefunction and geometry in Densities."
   };
 }
 

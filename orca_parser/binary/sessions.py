@@ -18,6 +18,7 @@ class _Slot:
     last_used: float = field(default_factory=time.monotonic)
 
     def clear(self):
+        """Discard cached results and release the underlying session."""
         self.results.clear()
         self.session = None
         try:
@@ -71,6 +72,12 @@ class SessionPool:
 
     @contextmanager
     def acquire(self, key, opener, validate):
+        """Lease a session by key and serialize access to its compact result cache.
+
+        Wait if every slot is busy. ``opener()`` supplies a context manager on
+        a miss. ``validate()`` checks the inputs before use and on successful
+        exit. A failed checkout or request clears that slot.
+        """
         retired = None
         with self._condition:
             while True:
@@ -110,6 +117,7 @@ class SessionPool:
                 self._condition.notify_all()
 
     def close(self):
+        """Reject new leases, wait for existing users and release all cached sessions."""
         with self._condition:
             self._closed = True
             if self._timer:

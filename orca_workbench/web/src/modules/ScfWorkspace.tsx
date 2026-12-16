@@ -1,3 +1,4 @@
+import { fieldGuide } from "./fieldSourceGuidance";
 import { DomainEmpty } from "./ModulePanels";
 import { WorkbenchPanel } from "./WorkbenchUi";
 import { TablePreview } from "./ModulePanels";
@@ -1477,10 +1478,10 @@ function buildScfDownstreamHandoffRows(
       key: "density-surfaces",
       target: "Density, spin-density, and orbital surfaces",
       status: spinSensitiveStatus,
-      claim: spinSensitiveStatus === "pass" ? "SCF density is suitable for cube/grid handoff with plot settings." : "Surface figures need wavefunction/spin evidence before publication use.",
+      claim: spinSensitiveStatus === "pass" ? "Check that the generated or imported field matches this SCF reference." : "Surface figures need wavefunction/spin evidence before publication use.",
       currentEvidence: `${algorithmEvidence}; ${spinEvidence}.`,
-      requiredEvidence: "Plot-capable gbw/Molden/cube sidecar, density kind, ORCA plot operator, grid, isovalue, phase colors, and spin-density separation for open-shell cases.",
-      handoff: "Densities, Geometry, Orbitals, and Electrostatics should treat SCF as the source-density provenance, not as a rendered surface."
+      requiredEvidence: "Validated saved or printed wavefunction, or a verified grid. Record density kind, orbital operator, grid, isovalue, phase colors and open-shell spin treatment.",
+      handoff: fieldGuide.saved
     },
     {
       key: "spectra-response",

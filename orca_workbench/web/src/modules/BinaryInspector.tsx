@@ -96,7 +96,7 @@ export function BinaryInspector({ jobId, revision }: { jobId: string; revision?:
   const invalidRange = customRange && (!validIndex(first) || !validIndex(last) || Number(first) > Number(last));
 
   return <WorkbenchPanel className="binary-inspector" title="Binary companion files" aria-label="Binary companion files"
-    description="Inspect normalized data from files beside this calculation. Each file is read on demand."
+    description="Inspect companion files on demand with the ORCA Parser binary reader. Use Densities to generate a spatial field."
     actions={<button type="button" disabled={pending === "list"} onClick={() => void inspect({ action: "list" })}>
       {files ? "Refresh files" : "List binary files"}
     </button>}>
@@ -112,6 +112,10 @@ export function BinaryInspector({ jobId, revision }: { jobId: string; revision?:
     {!source && (states.length > 0 || matrices.length > 0) && <WorkbenchNotice tone="warning">
       The summary has no source version. Reload it before requesting a state or matrix.
     </WorkbenchNotice>}
+    {source && states.length > 0 && <p className="quiet-text">
+      {summary.qd ? "The active range comes from the matching QD output." :
+        "Active MO indices start at zero and include both endpoints. Leave both blank to use a unique printed range or return AO traces only."}
+    </p>}
     {source && states.length > 0 && <WorkbenchToolbar label="Density state">
       <WorkbenchField label="Density state">
         <select value={stateIndex} onChange={event => { clearPreview(); setStateIndex(Number(event.target.value)); }}>
@@ -153,6 +157,9 @@ export function BinaryInspector({ jobId, revision }: { jobId: string; revision?:
           Export binary JSON
         </button>
       </div>
+      {isPlainObject(preview.data) && Array.isArray(preview.data.preview) && <p className="quiet-text">
+        Matrix JSON includes up to 8 × 8 entries and the full matrix extrema. Use the Parser reader.matrix API for the complete array.
+      </p>}
       <JsonPreviewBlock value={preview.data} className="text-panel" maxChars={60000} />
     </>}
   </WorkbenchPanel>;

@@ -1,8 +1,8 @@
-"""Bounded asynchronous orchestration of internal fields from parser records.
+"""Expose job-scoped binary inspection and asynchronous field generation.
 
-No output file is opened here. Source identity and structured data are captured
-from a completed Workbench parse; ORCAParser owns all input interpretation and
-orca_fields owns wavefunction validation and numerical evaluation.
+Parser owns direct companion reads and saved-source normalization.
+Workbench checks job revisions, manages optional external utilities and
+queues explicit selections for validation and sampling by orca_fields.
 """
 
 from __future__ import annotations
@@ -35,6 +35,14 @@ MAX_GENERATION_POINTS = 4_000_000
 
 
 class GenerateFieldRequest(BaseModel):
+    """Select one printed or saved field and its Cartesian sampling grid.
+
+    Use grid point counts in x, y, z order and padding in angstroms.
+    Orbital requests require a channel and zero-based orbital index.
+    For saved records set ``source_route="saved"``, copy the discovered
+    ``toolchain_id`` and pass the exact source ID as both ``native_source_id``
+    and ``mo_block_id``. The HTTP default remains printed for compatibility.
+    """
     result_revision: Annotated[StrictInt, Field(ge=0)] | None = None
     job_id: str = Field(min_length=1, max_length=200)
     mo_block_id: str = Field(min_length=1, max_length=200)
@@ -50,6 +58,7 @@ class GenerateFieldRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_grid(self):
+        """Reject conflicting source selectors, invalid orbital arguments or oversized grids."""
         if self.source_route == "saved":
             if not self.toolchain_id or self.native_source_id != self.mo_block_id:
                 raise ValueError("Saved generation requires the exact discovered source and reader.")
@@ -65,11 +74,20 @@ class GenerateFieldRequest(BaseModel):
 
 
 class NativeToolRequest(BaseModel):
+    """Identify a local ORCA directory or an absolute Linux path and WSL distribution."""
     directory: str = Field(min_length=1, max_length=2000)
     distro: str | None = Field(default=None, max_length=200)
 
 
 class BinaryInspection(BaseModel):
+    """Select an inspection action for one parsed job and optional result revision.
+
+    Use ``list`` to find names, then ``summary`` with one exact filename. Send
+    the returned ``source_version`` for ``state`` or ``matrix``. State requests
+    use source multiplicity and root labels. For indexed CAS only, override
+    the active MO range using both zero-based, inclusive endpoints. Matrix
+    requests require the exact record name.
+    """
     action: Literal["list", "summary", "state", "matrix"]
     result_revision: Annotated[StrictInt, Field(ge=0)] | None = None
     file: str | None = None
@@ -82,6 +100,7 @@ class BinaryInspection(BaseModel):
 
 
 class NativeSourcesRequest(BaseModel):
+    """Omit toolchain_id for automatic discovery, or require binary or a registered tool."""
     result_revision: Annotated[StrictInt, Field(ge=0)] | None = None
     toolchain_id: str | None = Field(default=None, max_length=200)
 
@@ -112,7 +131,11 @@ def _channel_choice(channel: dict[str, Any]) -> dict[str, Any]:
 
 
 def wavefunction_choices(data: dict[str, Any], job_id: str) -> dict[str, Any]:
-    """Cheap structural choices; numerical eligibility is checked on preparation."""
+    """List structurally eligible printed sources without copying coefficients.
+
+    The field engine checks numerical eligibility during preparation.
+    Use saved-source discovery for binary companions.
+    """
     blocks = (data.get("molecular_orbitals") or {}).get("blocks", [])
     bindings: dict[str, list[dict[str, Any]]] = {}
     for item in (data.get("wavefunction_sources") or {}).get("sources", []):
@@ -197,6 +220,7 @@ class _Generation:
     future: Future | None = None
 
     def snapshot(self) -> dict[str, Any]:
+        """Return public task status and volume details without retaining input matrices."""
         return deepcopy({"id": self.id, "status": self.status, "progress": self.progress,
                          "message": self.message, "volume": self.volume, "error": self.error,
                          "source": self.source, "request": self.request})
@@ -223,6 +247,7 @@ class GenerationQueue:
 
     @property
     def native(self):
+        """Return the shared saved-source provider, creating it on first use."""
         with self._lock:
             if self._native is None:
                 from .native_wavefunctions import NativeWavefunctions
@@ -250,11 +275,17 @@ class GenerationQueue:
         return job, result
 
     def choices(self, job_id: str, revision: int | None = None) -> dict[str, Any]:
+        """Return printed field sources for a completed job at the requested revision."""
         _job, result = self._result(job_id, revision)
         return wavefunction_choices(result.data, job_id)
 
     def submit(self, request: GenerateFieldRequest) -> dict[str, Any]:
         # Keep this parsed snapshot even if a replacement is published while the task is queued.
+        """Validate a source and enqueue generation against the selected job snapshot.
+
+        Return the task snapshot immediately. A stale revision, invalid choice,
+        full queue or shutdown raises HTTPException before a task is created.
+        """
         job, result = self._result(request.job_id, request.result_revision)
         owner = getattr(result, "canonical_calculation", None)
         data = owner.data if owner is not None else result.data
@@ -309,6 +340,7 @@ class GenerationQueue:
                 del self._tasks[task_id]
 
     def get(self, task_id: str) -> dict[str, Any]:
+        """Return a retained task snapshot or raise HTTP 404 for a missing or expired task."""
         with self._lock:
             task = self._tasks.get(task_id)
             if task is None:
@@ -316,6 +348,7 @@ class GenerationQueue:
             return task.snapshot()
 
     def cancel(self, task_id: str) -> dict[str, Any]:
+        """Request cancellation of queued or running work and return the current snapshot."""
         with self._lock:
             task = self._tasks.get(task_id)
             if task is None:
@@ -423,6 +456,7 @@ class GenerationQueue:
                     self._finish(task, "failed", "Internal field generation failed.", error)
 
     def close(self):
+        """Stop accepting tasks, request cancellation and release cached preparations and sources."""
         with self._lock:
             self._closed = True
             for task in self._tasks.values():
@@ -439,17 +473,30 @@ class GenerationQueue:
 
 def install_wavefunction_routes(app: FastAPI, jobs: Any = None, volumes: VolumeStore | None = None,
                                 *, queue: GenerationQueue | None = None) -> GenerationQueue:
-    """Mount after volume storage and before static frontend routes."""
+    """Mount inspection, reader discovery and generation routes and return the queue.
+
+    Install after the job and volume stores and before static frontend
+    routes. The application registers queue cleanup on shutdown.
+    """
     queue = queue or GenerationQueue(jobs or app.state.workbench_store, volumes or app.state.volumes)
     app.state.wavefunction_generations = queue
     app.router.add_event_handler("shutdown", queue.close)
 
     @app.get("/api/jobs/{job_id}/wavefunctions")
     def list_wavefunctions(job_id: str, revision: int | None = None):
+        """List printed orbital blocks and available fields for a parsed job revision."""
         return queue.choices(job_id, revision)
 
     @app.post("/api/jobs/{job_id}/binary")
     def inspect_binary(job_id: str, request: BinaryInspection):
+        """Inspect a companion through Parser without invoking ORCA utilities.
+
+        Use list, summary, state or matrix. A state response can include
+        occupations and active matrices. A matrix response includes full
+        extrema and at most the leading 8 by 8 entries. Reload the job or
+        summary after HTTP 409 for stale data. HTTP 422 indicates invalid
+        selection, unsupported content or a read failure.
+        """
         job, result = queue._result(job_id, request.result_revision)
         try:
             response = queue.native.reader.inspect(job.path, **request.model_dump(exclude={"result_revision"}))
@@ -463,10 +510,12 @@ def install_wavefunction_routes(app: FastAPI, jobs: Any = None, volumes: VolumeS
 
     @app.get("/api/native-tools")
     def list_native_tools(discover: bool = True):
+        """List available readers. Set discover=false to skip external installation probes."""
         return queue.native.discover() if discover else queue.native.public_tools()
 
     @app.post("/api/native-tools")
     def register_native_tool(request: NativeToolRequest):
+        """Register optional ORCA utilities for this session and return their tool ID."""
         try:
             return {"tool": queue.native.register(request.directory, request.distro)}
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
@@ -474,6 +523,13 @@ def install_wavefunction_routes(app: FastAPI, jobs: Any = None, volumes: VolumeS
 
     @app.post("/api/jobs/{job_id}/native-wavefunctions")
     def list_native_wavefunctions(job_id: str, request: NativeSourcesRequest):
+        """Discover saved sources through the Parser binary reader first.
+
+        Omit toolchain_id to allow fallback to external ORCA utilities.
+        Use binary for direct access only, or a registered ID for a specific
+        installation. Retain the returned toolchain_id and native_source_id
+        for field generation. Refresh stale choices after a file change.
+        """
         try:
             job, _result = queue._result(job_id, request.result_revision)
             sources = queue.native.list_sources(job, request.toolchain_id)
@@ -487,14 +543,17 @@ def install_wavefunction_routes(app: FastAPI, jobs: Any = None, volumes: VolumeS
 
     @app.post("/api/volumes/generate", status_code=202)
     def generate_volume(request: GenerateFieldRequest):
+        """Queue the selected field and return its initial task snapshot with HTTP 202."""
         return queue.submit(request)
 
     @app.get("/api/volumes/generations/{task_id}")
     def generation_status(task_id: str):
+        """Get progress, failure details or the completed volume descriptor for a task."""
         return queue.get(task_id)
 
     @app.delete("/api/volumes/generations/{task_id}")
     def cancel_generation(task_id: str):
+        """Request cancellation. Poll the task until it reaches a terminal state."""
         return queue.cancel(task_id)
 
     return queue

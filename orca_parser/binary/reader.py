@@ -70,7 +70,11 @@ def _stamp(path):
 
 
 def source_version(path):
-    """Include absent sidecars. In particular a new index invalidates unindexed recovery."""
+    """Return an opaque identity string for a file or density source group.
+
+    For density files this includes the presence and identities of the
+    container, index, GBW and output. A new index invalidates QD recovery.
+    """
     path = Path(path)
     if path.suffix.lower() in _DENSITY:
         paths = [path.with_suffix(s) for s in (".densities", ".densitiesinfo", ".gbw", ".out")]
@@ -132,7 +136,19 @@ def _density_menu(path, qd):
 
 
 class BinaryReader:
-    """One application's binary cache. Use as a context manager or call close()."""
+    """Read completed ORCA files and reuse bounded, checked sessions.
+
+    Create with ``orca_parser.open_reader("binary")``. An optional local
+    ``index_path`` enables SQLite summaries across runs. Positive ``capacity``
+    and ``idle_seconds`` control the number of shared open sessions and idle
+    expiry. Each session retains at most 24 JSON results up to 256 KiB each.
+    Concurrent requests for the same session serialize. When every slot is
+    in use, a new session waits for an available slot.
+
+    Use as a context manager. Invalid formats or selections raise ValueError
+    or KeyError. I/O failures propagate as OSError, including ChangedInput for
+    detected source changes. Reload the summary before retrying a stale read.
+    """
 
     def __init__(self, *, index_path=None, capacity=4, idle_seconds=90):
         self.index_path = Path(index_path) if index_path is not None else None
@@ -146,6 +162,11 @@ class BinaryReader:
         self.close()
 
     def close(self):
+        """Stop admitting session requests, wait for active sessions and release them.
+
+        Repeated calls are safe. Caller-held array views may keep input files
+        mapped after close. The SQLite index remains on disk for future readers.
+        """
         self._closed = True
         self._sessions.close()
 
@@ -160,7 +181,13 @@ class BinaryReader:
             return cache.get(paths, options, compute)
 
     def read(self, path, **options):
-        """Read orbitals, CIS, or a companion. For densities return the access menu."""
+        """Dispatch by filename and return the typed record or density menu.
+
+        GBW-family files use ``checked_read``, CIS files yield a lazy CISIndex
+        and supported text or OPT companions yield a Companion. Density paths
+        return ``summary(path)``. Options are passed to the selected reader.
+        Use ``summary`` for JSON or ``matrix`` for a complete named AO array.
+        """
         if self._closed:
             raise RuntimeError("Closed binary reader.")
         path = Path(path)
@@ -177,7 +204,14 @@ class BinaryReader:
         return batch.checked_read(path, **options)
 
     def summary(self, path):
-        """Return a JSON-safe file summary. Indexed density menus skip the AO blocks."""
+        """Return JSON-compatible metadata with an opaque ``source_version``.
+
+        Indexed densities list exact matrix names and multiplicity/root pairs
+        without reading AO blocks. Unindexed QD recovery checks the matching
+        GBW, output and active matrices. An indexed CAS menu may have no
+        unambiguous ``active`` range. Pass the version to ``state`` or ``matrix``
+        to reject selections made before a source or companion change.
+        """
         path = Path(path).absolute()
         version = source_version(path)
         suffix = path.suffix.lower()
@@ -229,7 +263,16 @@ class BinaryReader:
             yield slot
 
     def state(self, path, mult, root, *, active=None, version=None):
-        """Return traces and, for a known active window, occupations, rotation and spin."""
+        """Return a JSON-compatible state for a source multiplicity and root.
+
+        Use the labels in the density menu without renumbering. For indexed
+        CAS, omit ``active`` for AO metric traces only or pass zero-based,
+        inclusive (first, last) MO indices for projection. QD uses the printed
+        window and requires ``active=None``. Projected records include descending
+        occupations ``occ``, sign-fixed eigenvectors as columns of ``U`` and the
+        spin matrix ``B`` in the original active basis. Supply the summary's
+        ``source_version`` as ``version`` for stale-input detection.
+        """
         require(type(mult) is int and type(root) is int and mult > 0 and root >= 0, "Invalid state key.")
         if active is not None:
             active = tuple(active)
@@ -241,12 +284,23 @@ class BinaryReader:
             return slot.json_result((mult, root), lambda: _state_record(*slot.session.state(mult, root)))
 
     def matrix(self, path, name, *, version=None):
-        """Return the full checked AO matrix in its original basis."""
+        """Read a finite, symmetric float64 AO matrix by exact indexed name.
+
+        Use ``version=menu["source_version"]`` for an earlier selection. An
+        unknown name raises KeyError. The read-only array can retain a file
+        mapping on Windows. Use ``open_states(..., qd=True)`` for unindexed QD.
+        """
         with self._session(path, version, matrices=True) as slot:
             return slot.session.matrix(name)
 
     def wavefunction(self, path, **options):
-        """Load a saved source for the shared field engine without running an ORCA utility."""
+        """Return Parser field records with NumPy arrays, without ORCA utilities.
+
+        Pass a supported orbital path or a density path with ``density_names``
+        from ``wavefunction_sources``. The first selected density is primary.
+        The data preserve AO order and coordinates in bohr. Release any array
+        views to allow mapped sources to close.
+        """
         from .wavefunctions import read_wavefunction
 
         if self._closed:
@@ -264,7 +318,12 @@ class BinaryReader:
         )
 
     def wavefunction_sources(self, output):
-        """Discover the original orbitals and scalar AO sources without exporting grids."""
+        """List orbital sets, scalar AO density choices and discovery diagnostics.
+
+        The matching parent GBW is required. Optional orbital derivatives are
+        inspected in parallel. A full coefficient scan runs on selection.
+        Pass the returned density names verbatim to ``wavefunction``.
+        """
         from .wavefunctions import density_records
 
         path = Path(output)
@@ -312,7 +371,16 @@ class BinaryReader:
         last=None,
         name=None,
     ):
-        """Job-scoped, portable inspection. Inputs are exact names from the list."""
+        """Return a portable result for one companion of a parsed output.
+
+        Use ``action="list"`` for names and ``"summary"`` with one exact ``file``.
+        For a ``.densities`` selection, reuse the summary's ``source_version``.
+        A ``"state"`` request takes ``mult`` and ``root`` and uses the detected window
+        unless both inclusive zero-based MO bounds are supplied for indexed CAS.
+        A ``"matrix"`` request takes the exact ``name`` and returns the full shape
+        and extrema with at most the leading 8 by 8 entries. Use ``matrix`` for
+        the complete array. A stale selection raises ChangedInput.
+        """
         if self._closed:
             raise RuntimeError("Closed binary reader.")
         if action == "list":

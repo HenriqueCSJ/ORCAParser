@@ -4,6 +4,13 @@
 at `5ee19e9`. This extension repairs the earlier SCF-only generator. It does not
 run a new ORCA calculation or require ORCA when the retained output is sufficient.
 
+## Selecting a source
+
+This guide covers the **Printed output** route. For an indexed CAS state or a
+supported unindexed QD-NEVPT2 record, use [the binary reader](BINARY_READER.md)
+or select the exact [saved wavefunction](NATIVE_FIELDS.md) in Workbench.
+A printed state average and a saved individual root represent different sources.
+
 ## Source identity
 
 The Parser identifies final original CASSCF spatial orbitals separately from
@@ -51,7 +58,7 @@ GPU generation remains unimplemented; 3D display uses WebGL.
 
 ## Retained Bi test
 
-Source: `D:\Calculations\Q2M3\Endofullerenes\NGroup\Bi\CAS_5_7_NEVPT2\BiC.out`.
+The retained example uses `Bi/CAS_5_7_NEVPT2/BiC.out`.
 No files in the calculation folder were modified.
 
 - 61 atoms, 2,002 spatial orbitals; inactive ORCA indices 0–218, active 219–225.

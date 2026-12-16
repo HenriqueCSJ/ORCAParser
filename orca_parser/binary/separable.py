@@ -49,6 +49,7 @@ def cartesian():
 
 
 def validate(g, ids, axes, channel):
+    """Check distinct zero-based MO indices, channel and three finite axes in bohr."""
     require(len(set(ids)) == len(ids) > 0 and min(ids) >= 0 and max(ids) < g.n, "bad MO indices")
     require(0 <= channel < len(g.C), "bad spin channel")
     if getattr(g, "kind", None) == "nto":

@@ -15,7 +15,11 @@ PLUGIN_BUNDLE = PluginBundle(
         version=__version__,
         short_help="Read archived orbitals, densities, CIS and companion files directly.",
         docs_path="docs/BINARY_READER.md",
-        examples=("python -m orca_parser.binary files job.gbw job.cis",),
+        examples=(
+            "python -m orca_parser.binary files job.gbw job.cis",
+            "python -m orca_parser.binary states --help",
+            "python -m orca_parser.manual binary",
+        ),
     ),
     reader_factory=_open,
 )

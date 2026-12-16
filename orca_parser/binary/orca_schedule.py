@@ -11,7 +11,7 @@ MiB = 1 << 20
 
 
 def available():
-    """Estimate available physical memory without adding a runtime dependency."""
+    """Estimate available physical memory in bytes, accounting for Linux cgroups when possible."""
     try:
         if os.name == "nt":
             import ctypes as ct
@@ -41,6 +41,7 @@ def available():
 
 
 def cpu_limit():
+    """Return the number of CPUs available to the process, with a minimum of one."""
     try:
         return max(1, len(os.sched_getaffinity(0)))
     except (OSError, AttributeError):
@@ -48,6 +49,7 @@ def cpu_limit():
 
 
 def file_cost(path):
+    """Estimate per-job working memory in bytes from the size of an orbital file."""
     return 2 * Path(path).stat().st_size + 2 * MiB
 
 

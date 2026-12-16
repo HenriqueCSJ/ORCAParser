@@ -46,6 +46,7 @@ class _Store:
             self._f.close()
 
     def read(self, offset, n):
+        """Read one n by n AO block at a byte offset, validating the stored file identity."""
         if not self.pinned:
             with stable_open(self.path, self.stamp) as (f, _, check):
                 if os.name == "nt":
@@ -64,6 +65,12 @@ class _Store:
 
 @dataclass(frozen=True)
 class Block:
+    """One indexed matrix descriptor with byte offset and AO dimension ``n``.
+
+    ``name`` is the exact on-disk label. ``mult`` and ``root`` identify
+    state-specific records. Global records have no state key. Auxiliary
+    records retain their original identity and require separate interpretation.
+    """
     path: Path
     name: str
     offset: int
@@ -78,20 +85,39 @@ class Block:
     _store: _Store | None = field(default=None, repr=False, compare=False)
 
     def matrix(self) -> np.ndarray:
-        """Read one AO matrix, sharing the validated source with other blocks."""
+        """Read the raw [n, n] float64 matrix in stored AO order.
+
+        The returned array is read-only and may retain a Windows file mapping.
+        For finite-value and symmetry checks use ``checked_matrix(block)``.
+        """
         if self._store is not None:
             return self._store.read(self.offset, self.n)
         return np.memmap(self.path, mode="r", dtype="<f8", offset=self.offset, shape=(self.n, self.n))
 
     def trace(self, overlap: np.ndarray) -> float:
-        """Trace in the original AO metric. Never use trace(D) for this."""
+        """Compute Tr(D S) using a matching AO overlap matrix S.
+
+        For electron and spin density records this gives the electron count
+        and alpha-minus-beta count, respectively. Wrong dimensions raise ValueError.
+        """
         if overlap.shape != (self.n, self.n):
             raise ValueError("Wrong AO metric dimensions")
         return float(np.einsum("ij,ji->", self.matrix(), overlap))
 
 
 def read_container(path: str | Path, *, pinned=False) -> dict[str, Block]:
-    """Read the indexed sidecars, given the .gbw, .densities or .densitiesinfo."""
+    """Index the matching .densities and .densitiesinfo files by exact record name.
+
+    Pass either file or the same-stem .gbw path. Values are lazy Block
+    descriptors in file order. Metadata, byte ranges and channel combinations
+    are validated before matrix access. A missing index raises FileNotFoundError
+    and an unsupported layout raises ValueError. Use ``open_states(path, qd=True)``
+    for the supported unindexed QD layout.
+
+    By default reads reopen the data file against the observed identity.
+    ``pinned=True`` retains a shared descriptor or mapping through the blocks.
+    Use ``open_matrices`` to bound the lifetime of a guarded session.
+    """
     path = Path(path).absolute()
     if path.suffix.lower() not in {".gbw", ".densities", ".densitiesinfo"}:
         raise ValueError("Expected a .gbw, .densities or .densitiesinfo path")
@@ -226,6 +252,11 @@ def read_index(path: str | Path, *, pinned=False) -> dict[str, Block]:
 
 
 def checked_matrix(block):
+    """Read a Block and reject nonfinite entries or asymmetry above 1e-8.
+
+    Return a read-only AO matrix. Symmetry alone does not verify particle
+    counts or the physical meaning of the record.
+    """
     from .orca_kernels import symmetry_scan
 
     d = block.matrix()

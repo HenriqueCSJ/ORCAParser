@@ -17,6 +17,22 @@ rediscover chemistry by scraping text in React. When a scientific view needs an
 artifact the parser did not provide, the UI must say exactly what is missing and
 which ORCA-side artifact would enable the view.
 
+## Saved data and spatial fields
+
+For supported saved sources the [Parser reader](../docs/BINARY_READER.md) is
+the default. **Densities → Generate from output** evaluates a selected
+orbital or electron/spin density directly. Use **Source options** to require
+the binary reader, select complete printed records or choose compatible ORCA
+utilities. A spatial grid can also come from **Import CUBE**. The [field
+guide](../docs/NATIVE_FIELDS.md) describes which sources are eligible.
+
+Record the actual route, exact orbital or density identity, geometry and grid
+in the handoff. Distinguish a proposed source from a validated field. A binary
+summary, a list of eigenvalues and an AO matrix preview do not establish a
+rendered surface. **Raw data → Binary companion files** exports inspected
+records as JSON. NBO-specific files, ESP evaluation and unsupported orbital
+sets still need an appropriate external source for their grids.
+
 ## Research Baseline
 
 - Avogadro treats molecular properties, atom/bond/angle/torsion data, symmetry,
@@ -56,8 +72,9 @@ SCM ADF EPR docs, EasySpin docs, and the Multiwfn 2024 JCP overview.
 4. Scalar bars are secondary summaries only. They must not replace molecular
    geometry, orbital surfaces, density maps, normal modes, tensor views, or
    conformer/scan structures.
-5. Missing scientific artifacts must be explicit. Example: "MO surface unavailable:
-   no cube/plt/grid artifact was parsed; generate with ORCA %plots or orca_plot."
+5. Explain exactly what is missing. For a missing orbital grid, direct the
+   user to the matching saved orbital set or a complete printed block in
+   Densities. Offer a compatible CUBE if neither source is available.
 6. All visuals must be printable/exportable with method, basis, state, units,
    thresholds, isovalues, broadening, and provenance visible or bundled.
 7. Spectra is the master spectral workbench. Electronic UV/Vis/CD/ECD,
@@ -153,8 +170,8 @@ and performance/label budget record.
 
 Secondary views: atom table, bond table, angle/torsion measurement table,
 coordinate-unit switch, point group/symmetry if parsed, structure warnings,
-viewer capability JSON, render-budget JSON, surface-readiness JSON, ORCA
-`orca_plot`/`%plots` recipe, viewer handoff JSON, viewer XYZ, and publication
+viewer capability JSON, render-budget JSON, surface-readiness JSON, field source
+and optional ORCA `orca_plot`/`%plots` recipe, viewer handoff JSON, viewer XYZ, and publication
 image handoff.
 
 Do not: use bond-distance bar charts as the geometry visualization, or treat a
@@ -223,12 +240,10 @@ Controls: energy unit, occupation threshold, spin channel, degeneracy tolerance,
 active-window size, export target matrix, export figure protocol, isovalue,
 surface quality, sign/color.
 
-Viewer handoff: orbital surfaces must include an exportable route from ORCA
-`%plots`/`orca_plot` or existing cube/plt sidecars into a volume-capable viewer.
-The handoff should name the ORCA plot source, MO or natural-orbital cube route,
-operator convention, phase/isovalue/grid settings, WebGL viewer route, publication
-figure archive, and the explicit boundary that a scalar orbital-energy table is
-not a surface.
+For orbital surfaces, export the selected saved or printed source and its
+operator, phase, isovalue and grid settings. For imports, include the CUBE
+identity and quantity. Distinguish the internal viewer route from optional
+`%plots` or `orca_plot` instructions for external tools.
 
 The target matrix must rank which orbital surfaces to generate first and explain
 why: fractional/natural-orbital targets for active-space cases, alpha/beta HOMO
@@ -253,10 +268,10 @@ surface, and volume slices.
 Controls: surface type, color map, isovalue, resolution, smoothing, opacity,
 positive/negative density difference, atom labels.
 
-Evidence required: density source, ORCA plot keyword, cube/plt/grid file,
-compatible grid for mapped or difference surfaces, isovalue, opacity/color
-scale, method/state/relaxed-unrelaxed density provenance, and sidecar file
-provenance. Spin-density surfaces require open-shell context and both-sign
+Report the reader and density record, grid, isovalue, opacity, color scale,
+method, state and relaxation status. Include the imported file and any ORCA
+plot keyword when applicable. Check grid compatibility for mapped and
+difference fields. Spin-density surfaces require open-shell context and both-sign
 rendering. ESP mapped surfaces require both a carrier density surface and an
 ESP cube/potential grid with a compatible geometry/grid.
 

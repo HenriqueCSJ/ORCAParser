@@ -1,4 +1,11 @@
-"""Direct ORCA file access. Importing Parser and index hits require no NumPy."""
+"""Read completed ORCA files directly through the Parser binary plugin.
+
+Use ``orca_parser.open_reader("binary")`` for cached interactive access.
+Use ``read_many``, ``density_map`` and ``state_map`` for ordered batches, or
+``open_matrices`` and ``open_states`` for scoped random access. A file may
+remain mapped while a returned NumPy view is alive. Importing the plugin
+and replaying cached CLI summaries do not require NumPy.
+"""
 
 from importlib import import_module
 

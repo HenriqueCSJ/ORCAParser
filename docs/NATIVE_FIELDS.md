@@ -1,22 +1,41 @@
 # Saved orbitals and density matrices
 
-17 September 2026. Pre-change checkpoint:
-`checkpoint/native-wavefunction-before-20260917` at `23ecdec`.
+## Choose the saved source
 
-## Use
+Open the completed calculation in Workbench and go to **Densities → Generate
+from output**. With saved-file evidence the selector tries **Automatic ·
+binary first**. To choose explicitly, expand **Source options**, set
+**Wavefunction source** to **Saved wavefunction** and select a **Saved
+wavefunction reader**. Choose **ORCA Parser binary reader** to require direct
+access without starting a utility. Use **Printed output** for a complete
+[printed wavefunction](PRINTED_WAVEFUNCTION_CONTRACT.md).
 
-Workbench tries the [Parser binary reader](BINARY_READER.md) first for saved
-orbitals and density records. It can load these sources directly without
-an ORCA installation. Use **Source options** to select the reader or an
-external installation explicitly. The utility instructions below apply when
-you select that route or automatic discovery needs a fallback.
+1. Keep the original same-stem `.gbw` beside the output. Saved orbital sets
+   include GBW and recognized QRO, UNO, LOC and NATORBS derivatives.
+   For electron or spin density keep `.densities` and its matching
+   `.densitiesinfo` when present. Unindexed recovery is limited to the
+   [validated QD layout](BINARY_READER.md#formats-and-checks) and needs the
+   matching `.out` and GBW. Never manufacture an index.
+2. Select the exact record in **Saved density or orbitals**. For an orbital,
+   choose the spin channel and zero-based orbital index. Verify the method,
+   multiplicity and root in **Source details**. A unique electron-density
+   record can be offered automatically. Competing records require a choice.
+3. Set the property and grid and choose **Generate field**. Review the reported
+   reader and source. If a companion changed, select **Refresh source
+   availability** and choose the record again. Generation, cancellation,
+   sections and CUBE export use the [shared viewer](DENSITY_VIEWER.md).
 
-Open a parsed calculation, then **Densities → Generate from output → Saved
-wavefunction**. Keep its `.gbw`, `.densities` and `.densitiesinfo` files beside
-the output. Matching root-specific `.natorbs` files are additional orbital
-sources. Select the exact saved orbital file or density record, then generate
-with the existing property, grid and progress controls. ORCA indices remain
-zero-based. Surfaces, sections, operations and exports use the shared viewer.
+For a list, state projection or matrix preview without a field, use **Raw data
+→ Binary companion files**. The [binary manual](BINARY_READER.md) also covers
+full arrays in Python and NPZ. A readable container alone does not establish
+that its vectors are valid inputs for a field.
+
+## Optional ORCA utilities
+
+When the direct reader cannot recognize the saved files, automatic discovery
+can try the utility route. You can also select an installation yourself under
+**ORCA installation settings**. A failed field validation is a reason to
+inspect the source and retain the selected root and density.
 
 The Workbench discovers local ORCA installations and conventional WSL ORCA
 directories. An optional installation directory/WSL distribution can be entered.
@@ -31,6 +50,9 @@ I/O across the Windows mount. Original calculation files are never modified.
 
 ## Responsibilities and data
 
+`orca_parser.binary` checks file identity and binary layouts, reads selected
+matrices, converts the primitive coefficient convention and preserves AO order.
+It returns the shared saved-wavefunction records directly in memory.
 `orca_parser.native_wavefunction` owns the official JSON/MessagePack grammar,
 AO/basis/geometry/orbital association, and exact native density identities.
 `orca_workbench.native_wavefunctions` owns utility discovery, isolated staging,
@@ -45,7 +67,8 @@ Workbench installation dependencies.
 
 - Saved orbitals provide their actual coefficients and zero-based index.
 - Natural-orbital amplitudes remain usable independently of their occupations.
-  Occupation-derived density additionally needs a matched, independently
+  Direct NATORBS selection provides amplitudes only. For the official export
+  route, occupation-derived density additionally needs a matched, independently
   reported electron count and valid occupations. Native occupations are never
   accepted as their own electron-count check; nuclear charges alone do not
   establish effective-core or ghost-atom conventions.
@@ -90,7 +113,15 @@ Generation uses bounded parallel CPU work, not GPU computation. GPU/WebGL
 continues to handle 3D display. Extraction and prepared-wavefunction caches
 avoid repeating those stages for a new grid on the same unchanged source.
 
-## Retained BiC check
+## Historical utility-route checks
+
+The following results describe the September 2026 utility implementation at
+the time of the original tests. Its pre-change checkpoint was
+`checkpoint/native-wavefunction-before-20260917` at `23ecdec`. These timings
+include staging and external extraction. See the [reader comparison](BINARY_READER.md#validation)
+for direct binary access.
+
+### Retained BiC check
 
 The user's `Bi/CAS_5_7_NEVPT2/BiC.out` calculation has 61 atoms and 2,002 AOs.
 ORCA 6.1.1 successfully discovered 105 scalar density records, one GBW orbital
@@ -130,7 +161,7 @@ Two additional retained sources exposed limits that are deliberately enforced:
   against 443 expected. This retained SOC record is rejected. The implementation
   does not relax validation thresholds or renormalize it to make a plot.
 
-## Workbench verification
+### Workbench verification
 
 The actual BiC output was reparsed in the running production server. Automatic
 selection found the matching WSL ORCA 6.1.1 installation. The UI generated the
