@@ -78,7 +78,7 @@ ENGINE = "native" if _lib is not None else "numpy"
 
 
 def finite_scan(c):
-    """None means use portable fallback. The MO block may be unaligned."""
+    """Check float64 coefficient blocks natively, returning None for portable fallback."""
     if _lib is None or c.dtype != np.float64 or c.ndim != 3:
         return None
     for a in c:
@@ -90,6 +90,10 @@ def finite_scan(c):
 
 
 def symmetry_scan(d, strict=False):
+    """Check finite symmetric float64 matrices, returning None for portable fallback.
+
+    The absolute tolerance is 1e-8. Set ``strict=True`` to reject equality at the bound.
+    """
     if (
         _lib is None
         or d.ndim != 2

@@ -1,8 +1,10 @@
-"""Read binary wavefunctions, official ORCA ``orca_2json`` exports and ``orca_plot`` density lists.
+"""Normalize saved orbital and density records for the shared field engine.
 
-Parsing and source identity live here; AO normalization, matrix physics and
-field evaluation remain engine responsibilities. Saved orbitals are not
-relabeled SCF or identified with a separately selected correlated density.
+Supported binaries use the Parser reader directly. Explicit ORCA JSON,
+MessagePack exports and density-list transcripts have separate decoders.
+The field engine checks overlap and density physics before numerical
+evaluation. A saved orbital set and a selected correlated density retain
+independent identities.
 """
 from __future__ import annotations
 
@@ -113,10 +115,11 @@ def _decode(payload: Any) -> Mapping:
 
 
 def classify_density_name(name: str) -> dict | None:
-    """Recognize exact retained scalar identities; do not merge root/iroot.
+    """Return an exact scalar density identity, or None for an unknown label.
 
-``scfp``/``scfr`` are storage names, not evidence of a particular method/state.
-MO intermediate matrices and unknown names are not declared AO densities.
+    Keep ``root`` and ``iroot`` distinct. The storage names ``scfp`` and ``scfr``
+    alone do not identify a method or state. MO intermediates do not qualify
+    as AO densities.
     """
     if not isinstance(name, str) or not name or name != name.strip():
         return None
@@ -139,11 +142,12 @@ MO intermediate matrices and unknown names are not declared AO densities.
 
 
 def parse_density_list(transcript: str) -> list[dict]:
-    """Parse only the named density table in an official ``orca_plot`` log.
+    """Read classified density names from the named table in an orca_plot log.
 
-Repeated identical tables are harmless. Reusing an index for another name, or
-one name with multiple indices, is ambiguous and rejected. Exact storage names
-remain intact, including the different ``root`` and ``iroot`` namespaces.
+    The external utility route uses this list for discovery only. Repeated
+    identical tables are allowed. Conflicting indices or names raise
+    NativeWavefunctionError. Original storage names, including distinct
+    ``root`` and ``iroot`` labels, remain intact.
     """
     if not isinstance(transcript, str):
         raise NativeWavefunctionError("The density-list transcript must be text.")
@@ -194,12 +198,13 @@ def _components(angular):
 
 
 def parse_native_wavefunction(payload: Any, *, source_name: str, density_names: Sequence[str] | None = None) -> dict:
-    """Convert an official native export to Parser-owned field source records.
+    """Convert an official ORCA export into Parser field source records.
 
-No numerical values, coefficient phases, density symmetries, occupation sums or
-AO matrices are repaired. A selected density is independent of saved orbital
-occupations; the caller chooses its exact name after parsing. Unsupported
-individual densities remain explicit diagnostics and are never fabricated.
+    ``source_name`` identifies the original orbital file. ``density_names``
+    restricts extraction to exact record names. Unsupported individual
+    densities remain diagnostics. Orbital coefficients, phases and
+    density matrices retain their values without repair. Invalid or
+    ambiguous source data raise NativeWavefunctionError.
     """
     if not isinstance(source_name, str) or not source_name.strip():
         raise NativeWavefunctionError("A nonempty native source name is required.")
@@ -412,7 +417,18 @@ def _saved_records(*, source_name, molecule, document, atoms, units, origin, def
 
 def read_native_wavefunction(path: str | Path, *, source_name: str | None = None,
                              density_names: Sequence[str] | None = None) -> dict:
-    """Read a saved binary source directly, or an explicit official export."""
+    """Load supported binaries through Parser or decode a supplied ORCA export.
+
+    GBW, NATORBS, QRO, UNO, LOC and density paths use the binary reader.
+    Density paths require a sequence of exact ``density_names`` and the parent
+    GBW. For repeated access use ``open_reader("binary")`` directly. JSON
+    and MessagePack paths use ``parse_native_wavefunction``. Neither route
+    launches a utility. Both return the Parser field source dictionary.
+
+    Unsupported extensions raise NativeWavefunctionError. Validation and
+    I/O failures propagate. Arrays returned by direct reads may retain
+    file mappings until the last reference is released.
+    """
     path = Path(path)
     if path.suffix.lower() in {".gbw", ".natorbs", ".qro", ".uno", ".loc", ".densities", ".densitiesinfo"}:
         from . import open_reader
@@ -445,14 +461,12 @@ def _matching_geometry(native: Mapping, printed: Mapping) -> float | None:
 
 
 def bind_native_output_context(native_data: dict, parsed_data: Mapping) -> dict:
-    """Bind independent printed NEL/context after geometry and basis checks.
+    """Attach independently printed electron counts after geometry and basis checks.
 
-Mutates and returns ``native_data`` without copying large AO/MO matrices. Only
-source-scoped, line-backed electron declarations are accepted. Metadata from a
-file header and a separately selected final geometry are not safely associated
-for concatenated jobs, so they are deliberately not used as a fallback.
-Occupation consistency is a prerequisite for density reconstruction, not proof
-of orbital orthonormality or of a selected correlated density's integral.
+    Mutate and return ``native_data`` without copying its AO or MO arrays.
+    Use only source-scoped printed declarations. A separate file header
+    or final geometry may refer to another job. Occupation consistency
+    alone cannot verify orthonormality or a correlated density's integral.
     """
     printed_sources = (parsed_data.get("wavefunction_sources") or {}).get("sources", [])
     printed_bases = (parsed_data.get("basis_definitions") or {}).get("blocks", [])

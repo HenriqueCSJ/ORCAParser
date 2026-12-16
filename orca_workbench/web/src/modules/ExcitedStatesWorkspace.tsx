@@ -602,7 +602,7 @@ function ExcitedStateNtoPanel({ selected }: { selected: ExcitedStatePoint | null
           <div className="excited-recipe-box">
             <span>NTO plotting</span>
             <code>{selected.ntoOutputFile ? `orca_plot ${selected.ntoOutputFile} -i` : "Request DoNTO true in %tddft"}</code>
-            <small>{selected.ntoOutputFile ? "Use the listed donor/acceptor orbital numbers from this panel." : "Parser will link NTO files when ORCA prints the NTO section."}</small>
+            <small>{selected.ntoOutputFile ? "Inspect the saved .nto summary in Raw data → Binary companion files. For surfaces, use the external utility with the donor and acceptor indices shown here." : "Parser will link NTO files when ORCA prints the NTO section."}</small>
           </div>
         </div>
       ) : (
@@ -1210,7 +1210,7 @@ function buildTransitionOrbitalProtocolRows(selected: TransitionOrbitalStatePoin
       key: "plotting",
       label: "ORCA plotting",
       value: command,
-      detail: "Generate donor-hole and acceptor-particle cube surfaces from the saved .nto file and report isovalue/grid settings.",
+      detail: "The binary reader can inspect the .nto file. Generate hole and particle CUBE grids externally for the same root and record the grid and isovalue.",
       status: selected.outputFile ? "ok" : "warn"
     },
     {
@@ -1277,7 +1277,7 @@ function buildTransitionOrbitalReportProtocolManifest(
       thresholdKeyword: "NTOThresh controls printed occupations",
       defaultFormat: "Gaussian_Cube from orca_plot",
       defaultIsovalueAu: 0.03,
-      caveat: "Hole and particle surfaces need the same grid/isovalue conventions and must be linked to the selected root, method, and transition-density compactness."
+      caveat: "Use the external NTO plotting route for both surfaces. Match the grid, isovalue, selected root, method and transition-density analysis."
     },
     reproducibility: {
       protocolRows,

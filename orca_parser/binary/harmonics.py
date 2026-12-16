@@ -1,3 +1,5 @@
+"""Evaluate real solid harmonics through g functions in the ORCA AO convention."""
+
 import numpy as np
 from math import sqrt
 

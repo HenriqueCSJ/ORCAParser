@@ -12,15 +12,15 @@ and grid convergence are separate checks.
 
 ## Use
 
-The [saved-wavefunction route](NATIVE_FIELDS.md) additionally extracts native
-basis functions, orbital coefficients and explicitly selected AO density
-matrices with a matching local ORCA installation. It does not require printed
-MOs or basis tables. The instructions below describe the independent printed
-route, which remains available without ORCA.
+For saved data the default [Parser reader](BINARY_READER.md) obtains the
+basis, orbital coefficients and selected density matrices directly from
+supported files. This route works without a local ORCA installation or printed
+MO tables. [Saved fields](NATIVE_FIELDS.md) explains source selection and the
+optional matching ORCA utilities. The printed route below is independent.
 
 Install `pip install -e ".[workbench]"`. Parse a retained ORCA output containing
-`PrintMOs` and `PrintBasis`; open **Densities → Generate from output**. Choose the
-printed MO block explicitly, then the field and grid. For an orbital, choose its
+`PrintMOs` and `PrintBasis`; open **Densities → Generate from output**. Under **Source options** choose
+**Printed output** and the exact MO block, then the field and grid. For an orbital, choose its
 spin channel and zero-based ORCA orbital index. Generate, cancel, inspect 3D
 surfaces/2D sections, change display settings, perform compatible-grid operations,
 or export with the same tools as imported fields. No input CUBE or ORCA executable
@@ -88,8 +88,10 @@ overlaps and full `Cᵀ S C` are checked against printed-resolution-aware tolera
 
 An SCF result represents the selected printed SCF orbital block. This can belong
 to a DeltaSCF state; it is not automatically a ground-state or correlated density.
-Full NEVPT2, binary root-specific sources, response/transition matrices, complex/spinor orbitals,
-shells above g and internal electrostatic potential require separate support.
+Use [saved fields](NATIVE_FIELDS.md) for supported root-specific binary records.
+A saved corrected-reference matrix does not imply a full NEVPT2 density.
+Response and transition matrices, complex spinors, shells above g and internal
+electrostatic potential evaluation remain outside this route.
 
 ## API and resource limits
 
@@ -98,7 +100,10 @@ retained camera/section settings, reusable mesh/slice results, collapsible
 controls and fullscreen viewing. Research, interaction decisions and verification
 are recorded in [DENSITY_INTERFACE.md](DENSITY_INTERFACE.md).
 
-`GET /api/jobs/{job_id}/wavefunctions` lists compact source choices.
+`GET /api/jobs/{job_id}/wavefunctions` lists printed sources.
+`POST /api/jobs/{job_id}/native-wavefunctions` discovers saved sources.
+The [reader API](BINARY_READER.md#workbench-http-api) describes file inspection,
+selection IDs and how to bind generation to the current job revision.
 `POST /api/volumes/generate` accepts `job_id`, `mo_block_id`, `kind`, `shape`,
 `padding_angstrom`, `workers`, and optional `channel`/`orbital_index`; it returns
 a task. Poll or cancel through `GET`/`DELETE /api/volumes/generations/{id}`.

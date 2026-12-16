@@ -14,6 +14,16 @@ preserves the previous uncached behavior. This changes neither the wire schemas
 nor the parser's default command-line behavior. Scientific extraction and
 spectral interpretation remain owned by their existing modules.
 
+## Binary file access
+
+The [binary plugin](BINARY_READER.md) has a separate SQLite summary index and
+a bounded in-memory session pool. They are independent of the parsed-output
+cache described here. The index keys include the reader version, paths and
+options. File identity, size and timestamps validate the entry. A changed
+density container, index, parent GBW or matching output invalidates the
+interactive selection. Request a fresh summary before reuse. Open mappings can
+hold completed files against writes on Windows.
+
 ## Identity and freshness
 
 An eligible calculation key includes the schema, opening working directory,
@@ -46,9 +56,10 @@ the last check. Existing opened jobs remain immutable snapshots of their inputs.
 default to `None`. If any active section or registered calculation family has
 no version, the service parses normally without result reuse. Discovery is
 unchanged; an unversioned extension is never silently assumed deterministic.
-Built-in sections opt in with version `"1"` after their external reads have been
-routed through the input owner. Built-in calculation families declare the same
-version; their classification and label hooks consume parser-owned inputs only.
+Built-in sections declare their own versions after routing external reads
+through the input owner. The density analysis section uses version `"2"` to
+include saved GBW discovery. Built-in calculation families declare a version
+and their classification and label hooks consume parser-owned inputs only.
 Family hooks with their own external dependencies must leave reuse disabled.
 
 To opt in, declare a nonempty version string and satisfy these requirements:

@@ -1,7 +1,9 @@
-"""Native ORCA postprocessing bridge; extraction only, never electronic-structure jobs.
+"""Discover saved fields through Parser and manage optional ORCA utilities.
 
-The Parser owns every exported-data interpretation. Utilities work on copies
-in their own filesystem; the shared internal field engine still samples grids.
+Workbench requests a specific source by job and reader. The built-in
+reader handles supported files directly. External utilities operate only
+on isolated copies. All routes use Parser normalization and the same
+field engine. No electronic-structure calculation is launched.
 """
 from __future__ import annotations
 
@@ -70,11 +72,13 @@ def _windows_to_wsl(path):
 
 @dataclass
 class NativeTool:
+    """Session identity for the built-in binary reader or one local or WSL installation."""
     id: str
     directory: str
     distro: str | None = None
 
     def public(self):
+        """Return the reader ID, label, transport and version or installation hint."""
         if self.id == "binary":
             return {"id": self.id, "label": "ORCA Parser binary reader", "version": reader_version,
                     "transport": "internal"}
@@ -84,11 +88,13 @@ class NativeTool:
                 "version_status": "directory_hint; compatibility is checked on extraction"}
 
     def command(self, *args, cwd=None):
+        """Build an argument list for a local process or a command in the selected WSL distro."""
         if self.distro:
             return ["wsl.exe", "-d", self.distro, *( ["--cd", str(cwd)] if cwd else []), "--exec", *map(str, args)]
         return list(map(str, args))
 
     def executable(self, name):
+        """Resolve an external orca_plot or orca_2json path and reject other utility names."""
         if name not in {"orca_plot", "orca_2json"}:
             raise ValueError("Only the ORCA plotting and export utilities are permitted.")
         return self.directory.rstrip("/\\") + ("/" if self.distro else os.sep) + name + (".exe" if os.name == "nt" and not self.distro else "")
@@ -96,6 +102,7 @@ class NativeTool:
 
 @dataclass
 class NativeStage:
+    """Bind discovered source IDs to a reader, input inventory and optional isolated copies."""
     tool: NativeTool
     path: str
     source: Path
@@ -111,6 +118,13 @@ _BINARY = NativeTool("binary", "")
 
 
 class NativeWavefunctions:
+    """Manage saved sources and one shared Parser binary reader per Workbench session.
+
+    By default SQLite summaries live in the user's ORCAWorkbench cache.
+    ``index_path`` can select a different local database. Selection IDs are
+    session-local and depend on the job, reader and source files. Call
+    ``close()`` at shutdown to release sessions and external staging areas.
+    """
     def __init__(self, *, index_path=None):
         if index_path is None:
             cache = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
@@ -130,6 +144,11 @@ class NativeWavefunctions:
                               timeout=timeout, cwd=cwd, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
 
     def register(self, directory, distro=None):
+        """Register an optional local or WSL ORCA installation and return its descriptor.
+
+        Both orca_plot and orca_2json must be present. WSL requires a distribution
+        name and an absolute Linux directory. Invalid choices raise ValueError.
+        """
         with self._lock:
             return self._register(directory, distro)
 
@@ -158,6 +177,7 @@ class NativeWavefunctions:
         return tool.public()
 
     def discover(self):
+        """Probe optional local and WSL installations once and return all available readers."""
         with self._lock:
             if self._discovered:
                 return self.public_tools()
@@ -188,6 +208,7 @@ class NativeWavefunctions:
             return self.public_tools()
 
     def public_tools(self):
+        """List the built-in binary reader and registered tools without probing installations."""
         return {"tools": [_BINARY.public(), *(tool.public() for tool in self.tools.values())], "diagnostics": []}
 
     def _utility(self, stage, name, args, *, input_text=None, cancel=None, progress=None):
@@ -318,6 +339,18 @@ class NativeWavefunctions:
         return stage
 
     def list_sources(self, job, toolchain_id=None):
+        """List exact saved orbital and density choices for a parsed job.
+
+        Omit ``toolchain_id`` to try the Parser binary reader first. If the
+        source is unsupported or missing, or discovery reports diagnostics
+        without usable densities, automatic selection may try the utility
+        bridge. Pass ``"binary"`` to require direct access or a registered ID
+        to require that ORCA installation. The result includes ``sources``,
+        ``diagnostics`` and the selected reader ID when available.
+
+        A changed inventory invalidates the old choices. An ambiguous external
+        installation selection raises ValueError.
+        """
         with self._lock:
             diagnostic = None
             binary = None
@@ -413,6 +446,11 @@ class NativeWavefunctions:
                            "mo_indices": list(range(n)), "occupations": [None]*n, "status": "complete"} for i in range(operators)]}
 
     def source(self, job_id, source_id, toolchain_id):
+        """Return the stage and selected record after checking the current inventory.
+
+        A stale or unavailable source ID raises ValueError. Repeat discovery
+        before using a replacement file or a previously evicted source.
+        """
         with self._lock:
             return self._source(job_id, source_id, toolchain_id)
 
@@ -426,6 +464,15 @@ class NativeWavefunctions:
         return stage, stage.choices[source_id]
 
     def load_data(self, job_id, source_id, toolchain_id, *, progress=None, cancel=None):
+        """Load the selected record into Parser's field contract using the chosen reader.
+
+        Pass the job, source and toolchain IDs from discovery. A spin record
+        also requests its exact electron companion when present. The binary
+        route reads directly. The external route caches isolated MessagePack
+        exports. ``progress(fraction, message)`` reports extraction progress
+        and ``cancel()`` requests cancellation. Selection and inventory errors
+        propagate without switching readers.
+        """
         with self._lock:
             stage, choice = self.source(job_id, source_id, toolchain_id)
             if cancel and cancel():
@@ -538,6 +585,7 @@ class NativeWavefunctions:
                 shutil.rmtree(path)
 
     def close(self):
+        """Release reader sessions and remove temporary exports and utility staging copies."""
         with self._lock:
             failures = []
             for key in list(self.stages):

@@ -14,10 +14,16 @@ import os
 
 
 def trace(d, s):
+    """Compute the metric trace Tr(D S) for a density and matching AO overlap."""
     return float(np.einsum("ij,ji->", d, s))
 
 
 def verify_index(path, allow_ghosts=False):
+    """Check indexed matrices against the parent GBW and return trace and SCF residuals.
+
+    The caller must guard the files for the duration of the scan. Invalid
+    layouts raise ValueError. Inspect ``ok`` for numerical agreement.
+    """
     path = Path(path)
     blocks = read_container(path, pinned=True)
     g = read(
@@ -72,7 +78,12 @@ _MAX_SCRATCH_BYTES = 8 * 1024 * 1024
 
 
 class ActiveSpace:
-    """Project indexed AO matrices on a user-selected contiguous active subspace."""
+    """Prepare an inclusive zero-based MO window for indexed CAS projection.
+
+    Use the parent GBW and AO metric S. Orbitals below the window form
+    the doubly occupied core. The selected range must accommodate the
+    remaining electrons.
+    """
 
     def __init__(self, g, S, first, last):
         require(0 <= first <= last < g.n and len(g.C) == 1, "invalid active range or GBW")
@@ -86,6 +97,13 @@ class ActiveSpace:
         require(0 <= self.nel <= 2 * len(self.indices), "electron count outside this window")
 
     def project(self, p, r, *, rotations=False):
+        """Project AO electron and spin densities into the same active basis.
+
+        Return both active matrices, occupations, AO natural-orbital coefficients
+        and the maximum AO reconstruction error. ``rotations=True`` adds active
+        eigenvector columns. Call ``validate_rotation`` for deterministic signs.
+        A window unable to reproduce both original densities raises ValueError.
+        """
         a = self.Y.T @ p @ self.Y
         b = self.Y.T @ r @ self.Y
         require(
@@ -161,6 +179,7 @@ def validate_rotation(record, arrays):
 
 
 def save(path, validate=None, **fields):
+    """Write named arrays to a new .npz file after optional pre-publication validation."""
     require(path.suffix.lower() == ".npz", "use a new .npz destination")
     with atomic_output(path, validate=validate) as target:
         from .orca_npz import savez_compressed
@@ -169,6 +188,7 @@ def save(path, validate=None, **fields):
 
 
 def execute(args):
+    """Pin the files required by the selected density profile for one command."""
     src = args.file.with_suffix(".densities")
     files = [src, src.with_suffix(".out" if args.qd else ".densitiesinfo")]
     if args.qd or args.action in ("state", "verify"):
@@ -282,34 +302,64 @@ def _execute(args, validate):
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("file", type=Path)
+    """Inspect or export density data, returning status 2 on a failed verification."""
+    cli = argparse.ArgumentParser(
+        prog="python -m orca_parser.binary.read_densities",
+        description="Read a .densities and .densitiesinfo pair or recover unindexed QD-NEVPT2\n"
+        "states. Keep the original GBW for state extraction and verification.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples\n"
+            "  %(prog)s run.densities list\n"
+            "  %(prog)s run.densities matrix charge.npz --name scfp\n"
+            "  %(prog)s run.gbw state state.npz --mult 3 --root 0 --active 2:7\n"
+            "  %(prog)s run.gbw --qd verify --check-natorbs"
+        ),
+    )
+    cli.add_argument(
+        "file", type=Path, help="Path to .gbw, .densities or .densitiesinfo identifying the calculation."
+    )
     profile = cli.add_mutually_exclusive_group()
     profile.add_argument(
-        "--qd", action="store_true", help="Only the unindexed QD-NEVPT2 profile documented here"
+        "--qd",
+        action="store_true",
+        help="Use the matching .out and GBW to recover unindexed states. Applies to list, state and verify.",
     )
     profile.add_argument(
-        "--allow-ghosts", action="store_true", help="Allow ghost centers in the GBW during verify"
+        "--allow-ghosts",
+        action="store_true",
+        help="Accept ghost centers with zero nuclear charge during indexed verification.",
     )
     actions = cli.add_subparsers(dest="action", required=True)
-    actions.add_parser("list", help="List index entries, or QD state labels")
-    for action in ("matrix", "state", "verify"):
-        cmd = actions.add_parser(action)
+    actions.add_parser("list", help="List index names and offsets or recovered QD state labels.")
+    for action, description in (
+        ("matrix", "Export one named indexed AO matrix."),
+        ("state", "Export the charge and spin matrices for one indexed CAS or recovered QD state."),
+        (
+            "verify",
+            "Check all indexed matrices and traces or validate QD states against printed populations.",
+        ),
+    ):
+        cmd = actions.add_parser(action, help=description, description=description)
         if action != "verify":
-            cmd.add_argument("dest", type=Path)
+            cmd.add_argument("dest", type=Path, help="New .npz file for the selected data.")
         if action == "state":
             cmd.add_argument(
-                "--active", help="Project indexed CAS state on zero-based inclusive MOs, e.g. 2:7"
+                "--active",
+                metavar="FIRST:LAST",
+                help="Project indexed CAS densities onto a zero-based inclusive MO range, e.g. 2:7. Omit with --qd.",
             )
-            cmd.add_argument("--mult", type=int, required=True)
-            cmd.add_argument("--root", type=int, required=True)
+            cmd.add_argument("--mult", type=int, required=True, help="Spin multiplicity shown by list.")
+            cmd.add_argument("--root", type=int, required=True, help="Source root number shown by list.")
         if action == "matrix":
-            cmd.add_argument("--name", required=True, help="Exact index name or suffix such as scfp")
+            cmd.add_argument(
+                "--name", required=True, help="Use an exact name from list or a suffix such as scfp."
+            )
         else:
             cmd.add_argument(
                 "--check-natorbs",
                 action="store_true",
-                help="Check QD rotations and report raw metadata mismatches",
+                help="With --qd, check rotations against corresponding .natorbs files and report raw metadata mismatches.",
             )
     report = execute(cli.parse_args())
     print(json.dumps(report, indent=2, allow_nan=False))

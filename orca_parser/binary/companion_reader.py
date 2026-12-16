@@ -27,10 +27,22 @@ def supports(path):
 
 @dataclass
 class Companion:
+    """A JSON-compatible metadata dictionary and named read-only NumPy arrays.
+
+    The metadata identify the profile, absolute source path and array shapes.
+    Field suffixes identify units, including bohr, hartree (Eh), Eh per bohr
+    and inverse centimetres (cm1). The payload is independent of the source
+    file after decoding.
+    """
     metadata: dict
     arrays: dict
 
     def save(self, dest):
+        """Write the arrays and ``metadata_json`` to a new compressed NPZ file.
+
+        The destination is published atomically. Existing files raise
+        FileExistsError. Read with ``numpy.load(..., allow_pickle=False)``.
+        """
         with atomic_output(dest) as out:
             from .orca_npz import savez_compressed
 
@@ -367,6 +379,18 @@ def _legacy(t):
 
 
 def read(path):
+    """Decode a supported ORCA companion file and return a Companion.
+
+    Accepts binary .opt history, text .hess and .engrad files, and supported
+    .property.txt or _property.txt sections including the legacy profile.
+    A single file must be nonempty and at most 64 MiB. Arrays use the original
+    ordering. Coordinates are in bohr, energies in hartree and gradients in
+    hartree per bohr. Use ``result.metadata`` for the JSON-compatible summary
+    and ``result.arrays`` for numerical values.
+
+    Unsupported formats, inconsistent shapes and nonfinite fields raise
+    ValueError. I/O errors and detected input changes propagate as OSError.
+    """
     p = Path(path)
     _check(supports(p), "unsupported companion filename")
     with stable_open(p) as (f, stamp, _):
@@ -396,13 +420,26 @@ def read(path):
 
 
 def summary(path):
+    """Read and validate a companion, returning metadata and shapes without the arrays."""
     return read(path).metadata
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("path", type=Path)
-    parser.add_argument("--out", type=Path, help="new NPZ, raw arrays and metadata_json")
+    """Print companion metadata as JSON and optionally preserve the named arrays in NPZ."""
+    parser = argparse.ArgumentParser(
+        prog="python -m orca_parser.binary.companion_reader",
+        description="Read a completed ORCA companion file up to 64 MiB.\nPrint metadata and array shapes as JSON.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Example\n  %(prog)s run.hess --out hessian.npz",
+    )
+    parser.add_argument(
+        "path",
+        type=Path,
+        help="Binary .opt history, text .hess or .engrad, or supported .property.txt and _property.txt output.",
+    )
+    parser.add_argument(
+        "--out", type=Path, help="Write named arrays and metadata_json to a new compressed .npz file."
+    )
     args = parser.parse_args()
     try:
         record = read(args.path)

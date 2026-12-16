@@ -8,6 +8,8 @@ and/or Markdown.
 
 Notes
 -----
+  * For saved files use ``python -m orca_parser.binary --help``.
+    Read the offline guides with ``python -m orca_parser.manual``.
   * Directories are searched recursively for ``*.out`` and ``*.log`` files.
   * Recursive batches release completed raw-output buffers before parsing the
     next file. Comparison mode retains compact summary snapshots and

@@ -4,11 +4,12 @@ This is an implementation note for a working candidate, not a scientific figure
 release. Measurements below are a small local feasibility test. They do not
 establish the performance of every molecule, basis set, grid, or computer.
 
-**Current product route:** the Workbench generates supported fields internally
-from Parser-owned printed wavefunction records. See [INTERNAL_FIELDS.md](INTERNAL_FIELDS.md)
-for implementation, CPU-parallel timings and numerical limitations. The native
-ORCA timings below remain historical reference/fallback measurements; they are
-not the latency or dependency of the new internal generation button.
+**Current workflow.** Workbench reads supported saved records with the
+[Parser binary plugin](BINARY_READER.md) and evaluates the selected field in
+`orca_fields`. Complete [printed data](INTERNAL_FIELDS.md) and compatible
+[external utility extraction](NATIVE_FIELDS.md) are also available. The
+historical external grid-generation measurements below describe a different
+workflow and do not predict the latency of the current viewer.
 
 ## Separate the expensive stages
 
@@ -125,10 +126,9 @@ Local evidence is recorded in the ignored
 `native-reference120-timing.json`, their corresponding `*-qa.json` files, and
 `backend-real-source-check.json`.
 
-**Generation is currently a guarded developer command outside the Workbench
-UI. There is no one-click native generation in the viewer yet.** The viewer
-imports retained cubes; integrating native generation, job progress,
-cancellation, and generation-cache reuse remains separate implementation work.
+These measurements came from a developer command outside the UI.
+Workbench now has a generation queue, progress, cancellation and reuse of
+prepared wavefunctions. See [the viewer guide](DENSITY_VIEWER.md) for controls.
 
 ## Portable generation and cache contract
 
@@ -146,30 +146,19 @@ cancellation, and generation-cache reuse remains separate implementation work.
 4. Preview display sampling can use 48-cubed or 80-cubed data derived from an
    already retained 120-cubed field. Mark it as display resampling. It does not
    replace the source field and must not launch a new postprocessor run.
-5. When a grid really is absent, use the native postprocessor matching the
-   calculation build. For ORCA, this means `orca_plot`, not an electronic-
-   structure calculation, conversion run, or rescue run. Exact patch versions
-   matter: a locally documented 6.1.1 utility rejected a 6.1.0 GBW.
-6. Native generation uses a fresh staging directory, immutable source copies,
-   explicit property/state/orbital/operator identity, and an explicit grid.
-   Cache identity binds those choices and the exact native utility build.
-   Reuse a verified completed generation rather than overwriting it.
-7. Offer generation presets of 48 cubed for a marked preview, 80 cubed for an
-   intermediate view, and 120 cubed as a reference default. Grid-point counts
-   alone cannot predict elapsed generation time; basis size and the requested
-   property also matter. A coarse preview is not automatically adequate for
-   integration or nuclear-cusp analysis.
-8. Keep native generation in a bounded queue. Expose useful progress and
-   cancellation, and coalesce identical requests. Reusing a completed field is
-   preferable to launching concurrent duplicate postprocessors.
-
-The first local guarded route is the Molecular Figure Studio property-plan
-wrapper. It accepts a primary input, explicit companion files, a property menu
-plan, a fresh staging directory, a native utility, a WSL distribution, and a
-memory limit. It checks utility/source hashes, stages copies, validates the
-transcript and output count, and refuses changed input containers. A portable
-Workbench adapter should preserve those safeguards while supporting native
-platform process invocation rather than assuming WSL or a personal tool path.
+5. If a grid is absent, select a supported saved source or a complete printed
+   block. For unsupported saved files, use a matching installation if available.
+   External tool versions matter. In the original test a 6.1.1 utility
+   rejected a 6.1.0 GBW.
+6. Direct reads check file identities and validate the selected parameters.
+   The external route runs utilities on isolated copies. Preserve the exact
+   method, property, state, orbital, operator and grid in both cases.
+7. Use an initial preview, then refine spacing and extent for the quantity of
+   interest. The 120³ grid in the original test was specific to that
+   comparison. Grid dimensions alone do not establish
+   convergence or predict elapsed time.
+8. Use the bounded generation queue and its progress and cancellation controls.
+   Reuse a retained field for display changes.
 
 ## Scientific and interaction checks
 

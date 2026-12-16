@@ -36,6 +36,7 @@ def _read(f, n):
 
 @dataclass(frozen=True)
 class State:
+    """One-based singlet label, excitation energy in hartree and vector byte offset."""
     number: int
     energy_Eh: float
     offset: int
@@ -43,7 +44,12 @@ class State:
 
 @dataclass(frozen=True)
 class CISIndex:
-    """Immutable offsets. Each state() call uses its own checked descriptor."""
+    """Immutable index of a restricted singlet TDA file.
+
+    The occupied and virtual orbital windows use zero-based inclusive
+    endpoints. The index keeps no open descriptor. Each ``state`` request
+    independently checks file identity and reads a single vector.
+    """
 
     source: Path
     stamp: tuple
@@ -53,6 +59,7 @@ class CISIndex:
 
     @property
     def shape(self):
+        """Return (occupied count, virtual count) for one amplitude matrix."""
         return (self.occupied[1] - self.occupied[0] + 1, self.virtual[1] - self.virtual[0] + 1)
 
     def _entry(self, number, mult):
@@ -61,7 +68,12 @@ class CISIndex:
         return self.states[number - 1]
 
     def state(self, number, mult=1):
-        """Return immutable real amplitudes [occupied, virtual] for one state."""
+        """Return read-only float64 amplitudes [occupied, virtual] for one state.
+
+        Use a one-based state number and ``mult=1``. Invalid labels, nonfinite
+        coefficients or a squared norm differing from one by more than 1e-6
+        raise ValueError. A detected file replacement raises ChangedInput.
+        """
         entry = self._entry(number, mult)
         with stable_open(self.source, self.stamp) as (f, _, _):
             return _vector(f, self, entry)[0]
@@ -93,7 +105,12 @@ def _index(f, path, stamp):
 
 
 def read_cis(path):
-    """Read and validate the layout and state headers without loading vectors."""
+    """Validate state headers and return a CISIndex without loading vectors.
+
+    Only the real restricted singlet TDA profile with one vector per state
+    is supported. Unknown layouts and inconsistent file sizes raise ValueError.
+    Use ``index.state(1)`` for the first vector or ``inspect_cis`` to check all.
+    """
     path = Path(path).absolute()
     with stable_open(path) as (f, stamp, _):
         return _index(f, path, stamp)
@@ -215,7 +232,14 @@ def _compare(idx, state, vector, reference):
 
 
 def inspect_cis(path, check=True, *, state=None, mult=1, reference=None, export=None):
-    """JSON-ready metadata, optionally verify against ORCA and export one state's NPZ."""
+    """Return JSON-compatible CIS metadata for all singlets or one one-based state.
+
+    By default validate normalized vectors one at a time and report their
+    dominant transitions. Energies are in hartree and MO indices are zero-based.
+    ``reference`` checks the final printed singlet TDA section. ``export`` writes
+    one selected state to a new NPZ file. Both require ``check=True``.
+    Invalid labels, unsupported profiles or inconsistent references raise ValueError.
+    """
     from contextlib import ExitStack
 
     if mult != 1 or (not check and (reference is not None or export is not None)):
@@ -277,13 +301,34 @@ def inspect_cis(path, check=True, *, state=None, mult=1, reference=None, export=
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("path", type=Path)
-    p.add_argument("--state", type=int, help="one-based ORCA STATE number")
-    p.add_argument("--mult", type=int, default=1)
-    p.add_argument("--headers-only", action="store_true")
-    p.add_argument("--reference", type=Path, help="check the last singlet TDA section in this .out")
-    p.add_argument("--export", type=Path, help="write a new NPZ for one selected state")
+    """Print CIS metadata as JSON and optionally export a single transition vector."""
+    p = argparse.ArgumentParser(
+        prog="python -m orca_parser.binary.cis_reader",
+        description="Inspect restricted singlet TDA data with one real normalized vector per state.\n"
+        "JSON reports use ORCA state labels, zero-based orbital indices and energies in hartree.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Example\n  %(prog)s run.cis --state 1 --reference run.out --export state1.npz",
+    )
+    p.add_argument("path", type=Path, help="Saved .cis file from the calculation.")
+    p.add_argument("--state", type=int, help="Select a one-based ORCA STATE number (default all).")
+    p.add_argument(
+        "--mult", type=int, default=1, help="Spin multiplicity. This profile accepts only 1 (singlet)."
+    )
+    p.add_argument(
+        "--headers-only",
+        action="store_true",
+        help="Skip coefficient and normalization checks. Excludes --reference and --export.",
+    )
+    p.add_argument(
+        "--reference",
+        type=Path,
+        help="Compare vectors and energies with the last singlet TDA section in this .out.",
+    )
+    p.add_argument(
+        "--export",
+        type=Path,
+        help="Write coefficients and orbital ranges to a new .npz file. Requires --state.",
+    )
     a = p.parse_args()
     data = inspect_cis(
         a.path, check=not a.headers_only, state=a.state, mult=a.mult, export=a.export, reference=a.reference

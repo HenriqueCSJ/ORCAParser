@@ -1,8 +1,16 @@
-# Density viewer: first real-field implementation
+# Density viewer
 
 17 September 2026. Software implementation and exploratory rendering **working candidate**; no publication-figure approval is claimed. Pre-change checkpoint: `checkpoint/density-viewer-before-20260917` at `269896f`.
 
 ## Using the instrument
+
+Open a completed output with its saved files in the same directory. Under
+**Densities → Generate from output**, choose the orbital set or density record,
+the property and grid, then **Generate field**. When saved sources are detected,
+Workbench tries the [Parser binary reader](BINARY_READER.md) first.
+**Source options** lets you require the direct reader, select a compatible
+ORCA installation or use **Printed output**. Check **Source details** before
+comparing roots. See the [saved-field guide](NATIVE_FIELDS.md).
 
 For a parsed output containing complete `PrintMOs` and `PrintBasis` records, open **Densities → Generate from output**. Select the exact printed block, property and sampling grid, then **Generate field**. Internal generation supports real SCF electron density, orbital amplitudes and supported spin density. The numerical package uses compiled CPU kernels and bounded parallel batches; no input CUBE or ORCA executable is needed. See [INTERNAL_FIELDS.md](INTERNAL_FIELDS.md) for reference coverage, validation and limits.
 
@@ -39,10 +47,15 @@ Generation evidence and further performance rationale: [DENSITY_GENERATION_OPTIO
 
 Root checks: 28 Python volume tests; 19 existing instrument-model suites plus the new physical-section model suite; production TypeScript/build; existing vibration and 420-atom Canvas/export/measurement browser regressions; full density browser workflow against actual backend APIs, analytic fixtures and both retained 120³ fields. Tests cover operations, incompatible grids, normal transformations, resampling, cache bounds, slice geometry, saddle contours, signed GPU surfaces, exports and post-export restoration. Existing model tests emit Vite dependency-scan shutdown warnings but complete successfully.
 
-Internal generation is available in the UI. Native ORCA postprocessing remains a separate optional reference/future-fallback route outside the UI. One-click native generation, internal ESP, arbitrary oblique sections, independent native-orbital acceptance examples and persistent reloadable investigations remain follow-up work. WebGL 2 is required for surfaces; failures show an explicit diagnostic. Standard alpha blending can show sorting artifacts where translucent surfaces intersect; order-independent transparency is not implemented. No claim is made that huge molecules/very large grids are already benchmarked smoothly in this density backend.
+Saved and printed generation share the same viewer. Compatible external ORCA
+utilities are available from **ORCA installation settings** for optional
+extraction. ESP evaluation, arbitrary oblique sections and persistent reloadable
+investigations remain outside this workflow.
+
+WebGL 2 is required for surfaces; failures show an explicit diagnostic. Standard alpha blending can show sorting artifacts where translucent surfaces intersect; order-independent transparency is not implemented. No claim is made that huge molecules/very large grids are already benchmarked smoothly in this density backend.
 
 Frontend build retains its large-bundle warning. An audit found seven already-present affected dependency packages (four high, one moderate, two low), unchanged from the checkpoint; no advisory was reported for the newly added Three.js. Updating existing build dependencies is separate maintenance work.
 
 Run volume regressions with a Workbench API server already running at `WORKBENCH_VOLUME_URL` (default `http://127.0.0.1:8768/`): `npm run test:volumes` from `orca_workbench/web`. The real-data extension runs only when the ignored local source audit is available; portable analytic tests always run. Python: `python -m pytest tests/test_workbench_volumes.py -q`.
 
-The preferred generation route is internal evaluation of ORCA Parser output. The implemented PrintMOs/PrintBasis foundation and optional future ORCA-directory fallback are documented in [PRINTED_WAVEFUNCTION_CONTRACT.md](PRINTED_WAVEFUNCTION_CONTRACT.md).
+See the [printed-wavefunction contract](PRINTED_WAVEFUNCTION_CONTRACT.md) for the PrintMOs and PrintBasis requirements and the distinction between printed and saved sources.

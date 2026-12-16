@@ -1,3 +1,4 @@
+import { fieldGuide, fieldRecipeSteps, isOrbitalSourceCandidate } from "./fieldSourceGuidance";
 import { useEffect, useMemo, useState } from "react";
 import type { PropertiesResponse, WorkbenchJob, WorkbenchSummary } from "../api";
 import { DomainEmpty, ModuleAuditDrawer, SummaryField, TablePreview } from "./ModulePanels";
@@ -166,7 +167,7 @@ export function OrbitalsWorkspace({
             {selectedRow && <button type="button" onClick={() => downloadFile("orca-selected-orbital.json", "application/json", JSON.stringify({ source_job: job?.path ?? null, source_table: activeSource?.table.path, row: selectedRow, surface_association: surfaceEvidence }, null, 2))}>Export selected orbital</button>}
           </div>
           <div className="plot-readout" role="status" aria-live="polite">{selectedOrbital ? `Selected ${formatOrbitalBrief(selectedOrbital, energyUnit)}; source ${activeSource?.table.path}.` : selectedRow ? "Selected row has no reported orbital energy; it remains available in the table and export." : "Select a ladder group or any table row to retain an orbital for inspection."}</div>
-          <p className="quiet-text">{surfaceEvidence.explanation} Surface loading is not available in this instrument; the export drawer provides external plotting guidance.</p>
+          <p className="quiet-text">{surfaceEvidence.explanation} {fieldGuide.saved}</p>
           <OrbitalScientificPanel
             analysis={analysis}
             unit={energyUnit}
@@ -400,7 +401,7 @@ function OrbitalSurfaceViewerHandoffPanel({
       <div className="panel-headline compact">
         <div>
           <p className="eyebrow">Orbital surface viewer handoff</p>
-          <h4>From ORCA plots to a first-class molecular viewer</h4>
+          <h4>Generate an orbital field or open a verified grid</h4>
         </div>
         <button
           type="button"
@@ -546,8 +547,8 @@ function buildOrbitalInterpretationGate(
     {
       key: "surface",
       label: "Surface provenance",
-      value: hasSurface ? "cube/plt present" : hasWavefunction ? "generate from gbw" : "missing source",
-      detail: hasSurface ? "surface artifact already in output paths" : hasWavefunction ? "use orca_plot before publication figure export" : "no gbw/Molden/cube-like artifact reported",
+      value: hasSurface ? "cube/plt present" : hasWavefunction ? "check orbital source" : "check Densities",
+      detail: hasSurface ? "surface artifact already in output paths" : hasWavefunction ? fieldGuide.orbital : fieldGuide.saved,
       tone: hasSurface || hasWavefunction ? "good" : "warn"
     }
   ];
@@ -569,15 +570,15 @@ function buildOrbitalInterpretationGate(
     {
       key: "surface-file",
       label: "Surface file",
-      value: hasSurface ? "render existing cube/plt" : "orca_plot gbw -> cube/plt",
-      detail: "ORCA can plot MOs, natural orbitals, electron density, and spin density from plot-capable files",
+      value: hasSurface ? "render verified grid" : "Densities → Generate from output",
+      detail: fieldGuide.printed,
       tone: hasSurface || hasWavefunction ? "good" : "warn"
     },
     {
       key: "format",
       label: "Output format",
-      value: "Gaussian cube / gOpenMol plt",
-      detail: "Gaussian cube is portable for molecular viewers; keep format and source sidecar with every figure.",
+      value: "Workbench field / Gaussian cube",
+      detail: "Use Download cube for other viewers. Record the source, operator and grid.",
       tone: "good"
     },
     {
@@ -643,13 +644,11 @@ function buildOrbitalClaimLanguageRows(
       key: "source-file-boundary",
       label: "Source-file boundary",
       verdict: hasSurface ? "safe" : hasWavefunction ? "qualified" : "forbidden",
-      phrase: hasSurface ? "Surface artifact is available" : hasWavefunction ? "Surface can be generated from wavefunction source" : "Scalar orbital table proves a 3D surface",
+      phrase: hasSurface ? "Surface artifact is available" : hasWavefunction ? "A candidate orbital source is listed" : "Scalar orbital table proves a 3D surface",
       replacement: hasSurface
         ? "Render the existing cube/plt and report source, MO index, operator, isovalue, and grid."
-        : hasWavefunction
-          ? "Generate the cube/plt first with orca_plot, then report it as a surface figure."
-          : "Keep this as an orbital-energy table until a gbw/Molden/cube-like source exists.",
-      evidence: hasSurface ? "cube/plt listed in parser outputs" : hasWavefunction ? "gbw/Molden-like source listed in parser outputs" : `no plot-capable source reported for ${sourceName}`,
+        : fieldGuide.orbital,
+      evidence: hasSurface ? "cube/plt listed in parser outputs" : hasWavefunction ? "An orbital file is listed. Verify its basis and state." : `The output list for ${sourceName} does not establish which companion files are available.`,
       tone: hasSurface || hasWavefunction ? "good" : "warn"
     },
     {
@@ -692,7 +691,7 @@ function buildOrbitalClaimLanguageRows(
       label: "Figure protocol",
       verdict: "qualified",
       phrase: "Publication orbital figure",
-      replacement: "Report source file/checkpoint, plot quantity, MO/natural-orbital index, ORCA operator, Gaussian cube or plt format, grid/resolution, isovalue, phase colors, and quality/recalculation state.",
+      replacement: "Report the source file, reader, orbital index, ORCA operator, grid, isovalue, phase colors, quality/recalculation settings and any exported format.",
       evidence: "ORCA %plots/orca_plot exposes plot quantity, ORCA operator, format, and grid; Avogadro exposes source-file and quality/recalculate controls.",
       tone: "warn"
     }
@@ -727,9 +726,7 @@ function buildOrbitalFigureProtocolManifest({
   selectedOrbital: OrbitalPoint | null;
 }): OrbitalFigureProtocolManifest {
   const paths = job?.output_paths ?? [];
-  const surfaceFiles = paths.filter((path) => /\.(cube|cub|plt)$/i.test(path));
-  const wavefunctionFiles = paths.filter((path) => /\.(gbw|molden|molden\.input|mkl|uno|uco|loc)$/i.test(path));
-  const moldenFiles = paths.filter((path) => /\.(molden|molden\.input|mkl)$/i.test(path));
+  const { surfaceFiles, wavefunctionFiles, moldenFiles } = orbitalSurfaceFileInventory(job);
   const sourceName = orbitalFileName(job?.path || job?.name || "orca_job.out");
   const targets = buildOrbitalPlotTargets(analysis, selectedOrbital);
   const recipe = buildOrbitalPlotRecipe(job, analysis, selectedOrbital);
@@ -826,10 +823,8 @@ function buildOrbitalFigureTargetRows(
   const status = volumeEvidence.status;
   const tone: OrbitalDiagnosticTone = status === "generate" ? "warn" : "muted";
   const sourceRoute = volumeEvidence.candidates.length
-    ? "Inspect the listed orbital-volume candidates externally and verify orbital index, spin/operator, source block and geometry before using them."
-    : status === "generate"
-      ? `Generate a cube from the matching ${sourceName} sidecar after verifying the selected source block and orbital basis.`
-      : volumeEvidence.explanation;
+    ? "Verify orbital index, spin, source block and geometry. Open a matching CUBE in Densities or use a compatible viewer for PLT."
+    : fieldGuide.orbital;
   const rows: OrbitalFigureTargetRow[] = [];
   const seen = new Set<string>();
   const addOrbitalTarget = (
@@ -958,7 +953,7 @@ function buildOrbitalFigureTargetMatrixManifest(
     rows,
     caveats: [
       "Choose orbital surfaces from occupation, spin channel, degeneracy, and chemical question, not from HOMO/LUMO habit alone.",
-      "A scalar orbital-energy table does not prove a 3D orbital surface; require cube/plt/grid or a plot-capable gbw/Molden-like source.",
+      "An orbital-energy table alone cannot establish a surface. Verify the selected grid or generate a field from matching saved or printed coefficients.",
       "Every orbital figure needs plot quantity, orbital index, ORCA operator, source geometry, format, grid/resolution, isovalue, phase colors, and render-quality state."
     ],
     researchAnchors: [
@@ -1001,7 +996,7 @@ function buildOrbitalSurfaceHandoffRows(
     ? joinLimitedFileNames(inventory.wavefunctionFiles, 2)
     : hasMolden
       ? joinLimitedFileNames(inventory.moldenFiles, 2)
-      : "no gbw/Molden-like source in parser outputs";
+      : "check saved and printed sources in Densities";
   const surfaceEvidence = hasOrbitalSurface
     ? joinLimitedFileNames(inventory.orbitalSurfaceFiles, 2)
     : hasSurface
@@ -1012,14 +1007,14 @@ function buildOrbitalSurfaceHandoffRows(
   return [
     {
       key: "orca-plot-source",
-      route: "orca_plot route",
+      route: "Parser binary reader · optional orca_plot route",
       status: hasWavefunction || hasMolden ? "generate" : "blocked",
-      viewerTarget: "ORCA plot source / checkpoint route",
+      viewerTarget: "Densities → Generate from output",
       source: `Source job ${sourceName}; ${sourceEvidence}.`,
-      action: "Use ORCA %plots or orca_plot interactive mode to generate MO, UNO/UCO, electron-density, or spin-density grid files from a plot-capable sidecar.",
+      action: `${fieldGuide.saved} ${fieldGuide.printed} For other formats, use a compatible external tool and import CUBE.`,
       evidence: surfaceStatusText,
       reportingRule: "Report source file, plot quantity, orbital number or density type, and ORCA operator before any viewer screenshot.",
-      exportArtifact: `${baseName}.gbw -> ${baseName}.moN.cube`,
+      exportArtifact: `Workbench field or ${baseName}.moN.cube`,
       tone: hasWavefunction || hasMolden ? "warn" : "muted"
     },
     {
@@ -1041,9 +1036,9 @@ function buildOrbitalSurfaceHandoffRows(
       route: "Phase/isovalue/grid route",
       status: targetStatus,
       viewerTarget: "Signed orbital phase plus reproducible isosurface settings",
-      source: hasSurface ? surfaceEvidence : "cube/plt must be generated before phase colors are meaningful",
+      source: hasSurface ? surfaceEvidence : "verify both signs of the generated or imported orbital grid",
       action: "Render positive and negative phases with a fixed isovalue, fixed grid/resolution, opacity, and the same camera for compared orbitals.",
-      evidence: "Default Workbench protocol: Gaussian_Cube, grid 80 or higher for inspection, isovalue 0.03 au, phase colors blue/orange.",
+      evidence: "Example inspection settings are an 80³ grid, isovalue 0.03 au and blue/orange phases. Record the actual settings.",
       reportingRule: "Never compare orbital shapes without matching isovalue, grid, phase-color convention, and source geometry.",
       exportArtifact: "phase/isovalue/grid fields in orca-orbital-viewer-handoff.json",
       tone: targetTone
@@ -1052,11 +1047,11 @@ function buildOrbitalSurfaceHandoffRows(
       key: "webgl-viewer-route",
       route: "WebGL viewer route",
       status: targetStatus,
-      viewerTarget: "NGL / 3Dmol.js / Mol* / Avogadro volume-capable viewer",
+      viewerTarget: "Workbench Densities or a compatible external viewer",
       source: hasSurface ? surfaceEvidence : sourceEvidence,
       action: hasOrbitalSurface
-        ? "Inspect candidate orbital files in an external volume-capable viewer; verify the selected orbital and geometry association first."
-        : "Generate cube/plt surfaces first, then hand them to a volume-capable viewer rather than drawing a fake 2D proxy.",
+        ? "Verify the selected orbital and geometry. Import CUBE in Densities or open PLT externally."
+        : fieldGuide.orbital,
       evidence: "NGL supports density volumes including CUBE plus image export; 3Dmol exposes viewer state and volumetric rendering capability; Avogadro requires a checkpoint/source file and supports quality recalculation.",
       reportingRule: "Archive viewer name/version, file names, camera/state, surface level, opacity, labels, and image export settings.",
       exportArtifact: "viewer state + cube/plt + Workbench JSON handoff",
@@ -1080,7 +1075,7 @@ function buildOrbitalSurfaceHandoffRows(
       status: "ready",
       viewerTarget: "Scalar orbital table is not a surface",
       source: `${analysis.combined.orbitals.length} scalar orbital row(s) parsed from ${sourceName}.`,
-      action: "Use the ladder, claim-language ledger, and target matrix until cube/plt or wavefunction sidecars exist.",
+      action: "Keep the orbital ladder as numerical evidence until a matching spatial field is generated or imported.",
       evidence: hasSurface ? "surface artifacts are present but still need orbital identity and settings." : "energies, occupations, and gaps do not encode a 3D isosurface.",
       reportingRule: "Do not publish surface language from eigenvalue tables alone; generate or attach the volumetric artifact first.",
       exportArtifact: "claim-language ledger boundary",
@@ -1204,10 +1199,7 @@ function buildOrbitalChannelRows(analysis: ReturnType<typeof analyzeOrbitalSets>
 }
 
 function buildOrbitalSurfaceItems(job: WorkbenchJob | null) {
-  const paths = job?.output_paths ?? [];
-  const surfaceFiles = paths.filter((path) => /\.(cube|cub|plt)$/i.test(path));
-  const wavefunctionFiles = paths.filter((path) => /\.(gbw|molden|molden\.input|mkl)$/i.test(path));
-  const moldenFiles = paths.filter((path) => /\.(molden|molden\.input|mkl)$/i.test(path));
+  const { surfaceFiles, wavefunctionFiles, moldenFiles } = orbitalSurfaceFileInventory(job);
   return [
     {
       label: "3D surface data",
@@ -1216,7 +1208,7 @@ function buildOrbitalSurfaceItems(job: WorkbenchJob | null) {
     },
     {
       label: "Wavefunction source",
-      detail: wavefunctionFiles.length ? joinLimitedFileNames(wavefunctionFiles, 2) : "no gbw/Molden-like artifact reported",
+      detail: wavefunctionFiles.length ? joinLimitedFileNames(wavefunctionFiles, 2) : "check the calculation folder in Raw data → Binary companion files",
       tone: wavefunctionFiles.length ? "good" : "muted" as OrbitalDiagnosticTone
     },
     {
@@ -1236,7 +1228,9 @@ function buildOrbitalPlotRecipe(job: WorkbenchJob | null, analysis: ReturnType<t
     `# Source: ${sourceName}`,
     `# Orbital table: ${analysis.combined.orbitals[0] ? orbitalExportRow(analysis.combined.orbitals[0]).source_path : "not reported"}`,
     "# Guidance only: verify the source block, matching geometry and orbital basis in the sidecar.",
-    "# ORCA operator convention: 0 for restricted/alpha; 1 for beta.",
+    ...fieldRecipeSteps(),
+    "# ORCA operator convention: 0 for restricted/alpha, 1 for beta.",
+    "# Optional orca_plot route for a compatible GBW:",
     `orca_plot ${baseName}.gbw -i`,
     "# Menu values: plot type molecular orbitals; grid 80; output format 3D Gaussian cube."
   ];
@@ -1288,7 +1282,7 @@ function orbitalSurfaceFileInventory(job: WorkbenchJob | null) {
   const paths = job?.output_paths ?? [];
   const surfaceFiles = paths.filter((path) => /\.(cube|cub|plt)$/i.test(path));
   const orbitalSurfaceFiles = surfaceFiles.filter(isOrbitalSurfaceArtifact);
-  const wavefunctionFiles = paths.filter((path) => /\.(gbw|molden|molden\.input|mkl|uno|uco|loc)$/i.test(path));
+  const wavefunctionFiles = paths.filter(isOrbitalSourceCandidate);
   const moldenFiles = paths.filter((path) => /\.(molden|molden\.input|mkl)$/i.test(path));
   return {
     surfaceFiles,

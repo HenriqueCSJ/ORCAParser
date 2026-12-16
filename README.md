@@ -6,6 +6,8 @@ Structured parsing for [ORCA](https://orcaforum.kofo.mpg.de/) quantum-chemistry 
 
 It is designed for real multistep ORCA outputs, not just ideal single-point jobs. That includes excited-state optimizations, GOAT conformer searches, relaxed surface scans, DeltaSCF jobs, CASSCF/NEVPT2 active-space calculations, coupled-cluster CCSD/CCSD(T)/F12 jobs, EOM/STEOM-CCSD excited-state jobs, symmetry-aware calculations, and spin-resolved wavefunctions.
 
+Use the [binary reader 3.4](docs/BINARY_READER.md) to open saved orbitals, densities, CIS vectors and companion files directly. ORCA Workbench uses the same Parser plugin. Start with [installation](#installation), [Python examples](#direct-binary-and-companion-files) or the [saved-field guide](docs/NATIVE_FIELDS.md).
+
 ## Why this project exists
 
 - Parse ORCA outputs once and reuse the data everywhere.
@@ -16,7 +18,8 @@ It is designed for real multistep ORCA outputs, not just ideal single-point jobs
 ## Highlights
 
 - Built-in parser modules covering SCF, orbitals, solvation, TDDFT/CIS, EOM/STEOM, coupled cluster, GOAT, density-specific analyses, population analyses, dipole moments, NBO/NPA, EPR, geometry optimization, and relaxed scans
-- 4 output formats: JSON, CSV, HDF5, and Markdown
+- Text reports in JSON, CSV, HDF5 and Markdown
+- Direct binary access through `open_reader("binary")` with ordered parallel reads, reusable state and matrix sessions, optional native validation, SQLite summaries, JSON Lines and NPZ export
 - RHF/RKS and UHF/UKS support, including spin-resolved data
 - GOAT ensemble parsing with populations, energy windows, global minimum, and ensemble thermochemistry
 - CASSCF / SC-NEVPT2 / QD-NEVPT2 parsing with active-space convergence histories, CAS roots, transition-energy assignments, density matrices, spectra, QDPT relativistic properties, and active-MO compositions
@@ -36,6 +39,8 @@ It is designed for real multistep ORCA outputs, not just ideal single-point jobs
 | Workflow | What is extracted |
 | --- | --- |
 | Single point | Final energy, orbitals, dipole, population analyses, spectra, NBO, EPR, symmetry, solvation |
+| Saved orbitals and densities | GBW-family arrays, named AO matrices, indexed CAS states and validated unindexed QD-NEVPT2 recovery |
+| Companion files | Real restricted singlet TDA CIS amplitudes, optimization history, Hessians, gradients and supported property text |
 | DeltaSCF | Occupation controls, MOM/IMOM metadata, explicit excited-state labeling |
 | TDDFT / CIS vertical excitations | Excited states, CI contributions, NTOs, absorption/CD spectra, root-energy ranking |
 | EOM / STEOM-CCSD | CIS seed roots, IP/EA active-space selection, EOM roots, STEOM roots/amplitudes, shared-format spectra, NTOs, and unrelaxed excited-state dipoles |
@@ -55,7 +60,8 @@ It is designed for real multistep ORCA outputs, not just ideal single-point jobs
 - Base JSON, CSV, and Markdown parsing uses the Python standard library
 - Optional: `numpy` for Kabsch-aligned RMSD during geometry optimization analysis
 - Optional: `numpy` and `h5py` for HDF5 export
-- Optional: `fastapi`, `uvicorn`, and `rdkit` for the ORCA Workbench local web app
+- The `binary` extra installs NumPy 1.23+ for the reader. The optional C kernels can be built separately. Supported direct reads require no ORCA executable.
+- The `workbench` extra includes binary reading, numerical field evaluation and the local web backend. A source checkout also needs a [frontend build](#orca-workbench-local-web-ui) for the browser interface.
 
 ## Installation
 
@@ -70,6 +76,16 @@ Editable install for development:
 ```bash
 python -m pip install -e .
 ```
+
+Install the binary reader from the repository root. Choose `.[workbench]` instead for the full application.
+
+```bash
+python -m pip install ".[binary]"
+python -m orca_parser.manual binary
+python -m orca_parser.binary --help
+```
+
+For an existing wheel, replace `.` in the install argument with the wheel path and keep the extra inside the quotes, for example `python -m pip install "./orca_parser-1.0.0-py3-none-any.whl[binary]"`. The Parser distribution and the reader have independent versions. The same wheel provides the `workbench` extra.
 
 Install optional HDF5 support:
 
@@ -112,8 +128,7 @@ in a wheel built afterward from the repository root:
 python -m pip wheel . --no-deps --wheel-dir dist
 ```
 
-Build the frontend before packaging a Workbench wheel; a parser-only source
-checkout can still be installed without Node or built frontend assets.
+Build the frontend before packaging a Workbench wheel. The Python library works without Node. Both source distributions and wheels carry the Markdown manuals. Run `python -m orca_parser.manual --list` to find a topic or `python -m orca_parser.manual binary --path` to locate the installed guide for a Markdown viewer. Offline help works without the numerical extras.
 
 `npm run test:job-details` runs a focused browser regression with mocked API
 responses and a temporary local Vite server. It checks job-switching races,
@@ -160,8 +175,8 @@ with [all 26 modules reviewed](docs/MODULE_CAPABILITY_REVIEW.md).
 This repo now includes an explicit tracked-file safety check so local scratch
 artifacts and private reference outputs do not quietly leak into git history.
 
-- CI runs [`tools/check_tracked_private_artifacts.py`](tools/check_tracked_private_artifacts.py) on pushes and pull requests
-- blocked patterns live in [`.privacy_guardrails.json`](.privacy_guardrails.json)
+- CI runs `tools/check_tracked_private_artifacts.py` from the source repository on configured pushes and pull requests
+- blocked patterns live in the repository file `.privacy_guardrails.json`
 - the current guardrail blocks tracked `.codex*`, `.pytest_tmp`, `.pytest_cache`, `sample_md`, `sample_outs`, and `codex_eval_tmp_privacy` paths
 
 To enable the local pre-commit hook:
@@ -181,6 +196,9 @@ python tools/check_tracked_private_artifacts.py --repo-root .
 ### Command line
 
 ```bash
+# Inspect saved files directly and reuse summaries from a local SQLite index
+python -m orca_parser.binary files water.gbw water.hess --index reader.sqlite
+
 # Parse a single file (JSON + CSV by default)
 orca_parser water.out
 
@@ -278,7 +296,15 @@ cd ../..
 orca_workbench
 ```
 
-After a build, open `http://127.0.0.1:8765`.
+After a build, open `http://127.0.0.1:8765`. A wheel that includes the built interface needs only `orca_workbench`.
+
+For saved data, open the matching output with its original files beside it.
+**Densities → Source options** offers **Automatic · binary first**, an explicit
+Parser reader, a compatible ORCA installation and the printed route. Select
+the exact orbital set or density record before generating a field. **Raw data →
+Binary companion files** lists files on demand. Load a summary, select a state
+or preview a matrix, then export the displayed result as JSON. For a complete
+matrix use the Python API or NPZ. See [density viewer](docs/DENSITY_VIEWER.md).
 
 The server keeps a private copy of the frontend build it starts with so open
 pages can load analysis modules during a later rebuild. Restart the server to
@@ -614,6 +640,17 @@ These are always included.
 
 ## CLI reference
 
+The text command below works on outputs and directories. Use the dedicated
+[reader CLI](docs/BINARY_READER.md) for binary inputs. It exposes three batch
+commands with separate help and streams JSON Lines by default.
+
+```bash
+python -m orca_parser.binary files --help
+python -m orca_parser.binary matrices --help
+python -m orca_parser.binary states --help
+python -m orca_parser.manual native-fields
+```
+
 ```text
 orca_parser [options] FILE [FILE ...]
 
@@ -679,6 +716,15 @@ These layers exist to prevent repeated "first block vs last block" bugs and to k
 Calculation-family output behavior is also moving toward registry-driven dispatch, so new families can be added with less scattered wiring than before.
 Parser-section registration now follows the same direction through `parser_section_registry.py`, so new sections and aliases can be added without editing `parser.py`.
 Common standalone/comparison markdown sections now register through `output/markdown_section_registry.py`, and common CSV exports register through `output/csv_section_registry.py`, so new output sections can be added without extending the top-level writer lists.
+
+### Reader plugins
+
+A file reader can register `PluginBundle.reader_factory` independently of a text
+section. See `orca_parser/modules/binary.py` for lazy registration. Calling
+`open_reader("binary")` creates an application-owned reader. Registering a reader
+does not scan companion files or import NumPy during ordinary text parsing.
+Workbench consumes normalized records through this interface. Use the existing
+`orca_fields` evaluator for supported spatial fields.
 
 ### How to incorporate a new module now
 
@@ -804,12 +850,31 @@ guess it from raw payloads:
 
 ## Direct binary and companion files
 
-The [binary reader plugin](docs/BINARY_READER.md) is available through
-`from orca_parser import open_reader` and `open_reader("binary")`.
-Install with `pip install -e ".[binary]"` or the Workbench extra. Use
-`python -m orca_parser.binary files run.gbw run.cis` for JSONL summaries.
-Workbench tries this reader first for saved orbitals and densities. Use
-**Raw → Binary companion files** for on-demand inspection and JSON export.
+Inspect a completed calculation without running ORCA. This example needs only a
+GBW. Add a density container and its matching index to list named matrices.
+
+```python
+from pathlib import Path
+from orca_parser import open_reader
+
+with open_reader("binary") as reader:
+    gbw = Path("run.gbw")
+    print(reader.summary(gbw))
+    density = gbw.with_suffix(".densities")
+    if density.is_file():
+        menu = reader.summary(density)
+        if menu["matrices"]:
+            name = menu["matrices"][0]
+            matrix = reader.matrix(density, name, version=menu["source_version"])
+            print(name, matrix.shape)
+```
+
+Use `open_states` and `open_matrices` for repeated selections. For batches use
+`read_many`, `state_map` and `density_map`. The [binary manual](docs/BINARY_READER.md)
+covers required companions, array semantics, active ranges, CIS numbering,
+parallel memory budgets, cache invalidation, the Workbench API and troubleshooting.
+The [saved-field guide](docs/NATIVE_FIELDS.md) distinguishes direct reads,
+optional utility extraction and supported field sources.
 
 ## Printed wavefunctions for internal visualization
 

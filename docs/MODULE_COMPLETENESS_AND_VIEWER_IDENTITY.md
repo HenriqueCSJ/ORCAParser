@@ -77,7 +77,7 @@ Preserve the occupation-aware energy ladder, spin lanes, fractional occupations,
 - Inspect all occupied, partially occupied and virtual orbitals with meaningful precision; missing occupation is unknown, not automatically unoccupied. An incomplete spin channel is not proof of a restricted calculation.
 - Persist selection across the ladder, searchable orbital rows, available atom/fragment composition and corresponding molecular view. Support comparisons only with a declared reference and correspondence.
 - Associate actual volume artifacts with the selected orbital and geometry before offering surface inspection. Presence of an unrelated cube file is not surface readiness. Controls for phase, isovalue and representation apply only when the necessary data can actually be rendered.
-- Export selected/complete orbital data, scientific identity, ladder and supported surface views with their settings. Until surface loading exists, describe the external handoff accurately.
+- Export selected/complete orbital data, scientific identity, ladder and supported surface views with their settings. Use [Densities](DENSITY_VIEWER.md) to generate supported fields from saved or printed wavefunctions, or import a matching CUBE grid. Reserve the external handoff for unsupported sources and optional comparisons.
 
 ### Bond inspector
 

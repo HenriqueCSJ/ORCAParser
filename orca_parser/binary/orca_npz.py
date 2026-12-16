@@ -77,10 +77,12 @@ class _Member:
         self.buf = bytearray()
 
     def compress(self, data):
+        """Buffer one chunk until the complete ZIP member is ready for compression."""
         self.buf.extend(memoryview(data).cast("B"))
         return b""
 
     def flush(self):
+        """Compress the accumulated member into one raw deflate stream."""
         return _deflate(_API, self.buf)
 
 

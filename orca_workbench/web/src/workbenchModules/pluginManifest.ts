@@ -93,7 +93,7 @@ export const WORKBENCH_MODULE_MANIFEST: Record<BuiltinWorkbenchModuleId, Workben
     hint: "Energies, gaps, frontier windows",
     tone: "cyan",
     category: "scientific",
-    scientificContract: "Show orbitals as an interactive energy ladder with spin channels, occupations, frontier gaps, degeneracy groups, selected targets, and surface readiness.",
+    scientificContract: "Inspect energies, spin channels, occupations, frontier gaps and degeneracy groups. Generate the chosen orbital field in Densities after verifying its index and source.",
     presentationPriority: ["energy ladder", "spin channels", "occupations", "frontier gap", "degeneracy groups", "target selection", "surface readiness", "exports"],
     researchSources: [
       "https://www.faccts.de/docs/orca/6.1/manual/contents/utilitiesvisualization/plots.html",
@@ -288,7 +288,7 @@ export const WORKBENCH_MODULE_MANIFEST: Record<BuiltinWorkbenchModuleId, Workben
     hint: "3D surfaces, 2D sections and field operations",
     tone: "cyan",
     category: "scientific",
-    scientificContract: "Show density analyses with density kind, source method, cube/grid readiness, ESP/spin/electron-density distinctions, dipole links, and plot recipes.",
+    scientificContract: "Use the Parser binary reader first for supported saved fields. Generate grids from saved or printed sources, or import CUBE. Report the method, state and density type. ESP requires a separate potential grid.",
     presentationPriority: ["density kind", "source method", "cube/grid readiness", "surface selector", "ESP/spin/electron density", "dipole link", "plot recipe", "exports"],
     researchSources: [
       "https://www.faccts.de/docs/orca/6.1/manual/contents/utilitiesvisualization/plots.html",
@@ -439,11 +439,11 @@ export const WORKBENCH_MODULE_MANIFEST: Record<BuiltinWorkbenchModuleId, Workben
   raw: {
     id: "raw",
     label: "Raw data",
-    hint: "Schema, payload, snapshots",
+    hint: "Binary files, JSON and snapshots",
     tone: "neutral",
     category: "scientific",
-    scientificContract: "Show raw parser output with section filters, JSON shape, row-array extraction, snapshots, table links, path highlights, and full export.",
-    presentationPriority: ["section filters", "JSON shape", "row arrays", "snapshots", "table links", "path highlights", "preview state", "export"],
+    scientificContract: "Inspect parser output, snapshots and tables. Read binary companion summaries, density states and matrix previews on demand. Export the selected result as JSON.",
+    presentationPriority: ["binary companion files", "section filters", "JSON shape", "row arrays", "snapshots", "table links", "path highlights", "preview state", "export"],
     researchSources: [
       "https://molssi-qc-schema.readthedocs.io/en/latest/",
       "https://qcarchive.molssi.org/",

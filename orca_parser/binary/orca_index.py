@@ -35,11 +35,16 @@ def _create(path):
 
 
 class SummaryIndex:
-    """One process-local coordinator. Safe for threads and independent CLI runs.
+    """Share a local SQLite summary cache between threads and independent runs.
 
-    The index is a trusted, disposable, local cache. Each hit checks all file
-    identities. Cache keys carry the parser version, options and absolute paths.
-    No coefficients or density arrays are saved or read from this database.
+    Pass a trusted, writable .sqlite, .sqlite3 or .db path distinct from
+    the data files. Unrelated databases raise ValueError. Keys combine the
+    reader version, ordered absolute paths and options. Hits require all
+    file identities to match. Use ``refresh=True`` to bypass existing results.
+
+    Only JSON summaries belong here. Use a context manager to flush buffered
+    updates on success and discard pending updates on failure. Automatic
+    intermediate commits remain durable.
     """
 
     def __init__(self, path, *, refresh=False):
@@ -89,6 +94,11 @@ class SummaryIndex:
         self.used = 0
 
     def close(self, commit=True):
+        """Close SQLite, flushing pending rows unless ``commit=False``.
+
+        Call after all reader threads finish. Discarding the buffer cannot
+        undo rows previously committed by an automatic flush.
+        """
         with self.lock:
             try:
                 if commit:
@@ -98,14 +108,16 @@ class SummaryIndex:
                 self.db.close()
 
     def stats(self):
+        """Return hit, miss and oversized-result skip counts for this instance."""
         with self.lock:
             return dict(hits=self.hits, misses=self.misses, skipped=self.skipped)
 
     def file_hits(self, paths, options):
-        """Read a small window of checked file summaries in one SQL query.
+        """Return cached single-file summaries keyed by zero-based request position.
 
-        Probe only persisted small rows. Large records and missing keys take the
-        normal bounded reader path. No SQL lock is held during file validation.
+        Probe at most 64 paths per query. Only persisted summaries up to 128 KiB
+        are candidates. Missing, modified or buffered entries take the normal
+        reader path. File validation runs outside the SQL lock.
         """
         if self.refresh or not paths:
             return {}
@@ -137,6 +149,17 @@ class SummaryIndex:
         return out
 
     def get(self, paths, options, compute, *, superset=None, select=None, jsonl=False):
+        """Return a checked summary or call ``compute()`` outside the SQL lock.
+
+        Provide every input path and JSON-compatible options that affect the
+        result. The callback should return JSON-compatible data. A changed
+        input during computation raises ChangedInput. Results above 32 MiB
+        are returned without caching.
+
+        A matching ``superset`` key may supply the result via ``select(value)``.
+        For CLI batches, ``jsonl=True`` permits an exact persisted array hit to
+        return a one-element tuple of encoded JSON Lines when SQLite supports it.
+        """
         paths = [Path(p).absolute() for p in paths]
         if not paths or any(p == self.path for p in paths):
             raise ValueError("index needs distinct data sources")

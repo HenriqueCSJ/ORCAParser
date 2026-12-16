@@ -7,11 +7,13 @@ KINDS = ("gbw", "qro", "uno", "unso", "nto", "natorbs", "loc", "mp2nat", "uco", 
 
 
 def require(test, message):
+    """Raise ValueError carrying the supplied diagnostic when a condition fails."""
     if not test:
         raise ValueError(message)
 
 
 def ids(value):
+    """Expand comma-separated indices and inclusive low:high ranges in request order."""
     indices = []
     for term in value.split(","):
         if ":" in term:

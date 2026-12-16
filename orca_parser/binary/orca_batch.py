@@ -50,7 +50,14 @@ def ordered_map(fn, items, *, workers=1, pending=None, cost=None, ram_mib=None, 
 
 
 def checked_read(path, *, check=True, allow_ghosts=False, buffered=None, kind=None):
-    """Read-only array views. Windows maps archived inputs, POSIX copies by default."""
+    """Read a GBW-family file and return a GBW with read-only NumPy arrays.
+
+    By default Windows maps the input and POSIX uses a private buffer.
+    Pass ``buffered=True`` to avoid retaining the file mapping. A mapped
+    view can keep a Windows file pinned until its last reference is gone.
+    ``check=False`` skips the coefficient scan. See ``gbw.read`` for the
+    format override, ghost policy and validation errors.
+    """
     from .gbw import read
 
     if buffered is None:
@@ -69,10 +76,17 @@ def checked_read(path, *, check=True, allow_ghosts=False, buffered=None, kind=No
 def read_many(
     paths, *, workers=1, pending=None, transform=None, ram_mib=None, report=None, on_invalid=None, **options
 ):
-    """Yield one GBW or transform(g) per input. Callbacks must be thread-safe.
+    """Yield GBW records or ``transform(g)`` results in input order.
 
-    Optionally return on_invalid(path, error) for structural validation errors.
-    File changes, I/O errors and callback failures always propagate.
+    Reader options go to ``checked_read``. A positive ``workers`` sets the
+    thread count. With ``workers="auto"``, ``ram_mib`` budgets estimated
+    in-flight work and ``report`` collects scheduling statistics. A single
+    oversized job may run alone. ``pending`` limits outstanding jobs.
+    Use a thread-safe transform returning small results to release arrays.
+
+    If supplied, ``on_invalid(path, error)`` replaces a reader ValueError
+    with its return value. File changes, I/O errors and callback failures
+    propagate. Close a partially consumed iterator to stop pending work.
     """
 
     def job(path):
@@ -95,6 +109,7 @@ def read_many(
 
 
 def orbital_summary(g):
+    """Return JSON-compatible layout, dimensions and vector names without coefficient arrays."""
     return dict(
         source=str(g.source.absolute()),
         kind=g.kind,
@@ -120,7 +135,14 @@ def density_map(
     with_block=False,
     numbered=False,
 ):
-    """Yield fn(name, checked_matrix). Reuse one validated index and source."""
+    """Yield ``fn(name, matrix)`` for checked indexed AO matrices.
+
+    Read in index order or in the requested ``names`` order. ``with_block``
+    replaces the name with a Block. ``numbered`` prepends the zero-based
+    request position. Keep callbacks thread-safe and release large views.
+    Scheduling follows ``read_many``. Consume the iterator to complete the
+    final input checks, or close it early to release the guarded source.
+    """
     from .density_reader import read_container, checked_matrix
 
     f = Path(path)
@@ -239,10 +261,16 @@ def state_map(
     report=None,
     rotations=False,
 ):
-    """Yield fn(record, arrays) per root using a single GBW, metric and index.
+    """Yield ``fn(record, arrays)`` for selected states, sharing the metric and GBW.
 
-    All setup completes before starting workers. Only per-state arrays are
-    returned to fn. The shared metric, core and input blocks are read-only.
+    The source, projection options and array keys follow ``open_states``.
+    Use ``mult`` to filter by multiplicity. Passing ``roots`` also requires
+    ``mult`` and preserves the requested root order. Unknown or duplicate
+    roots raise ValueError. Otherwise results follow source order.
+
+    Scheduling follows ``read_many``. Callbacks can run concurrently and
+    must treat shared input arrays as read-only. Exhaust the iterator for
+    final validation, or close it early to release files and worker threads.
     """
     require(roots is None or mult is not None, "specify multiplicity when selecting roots")
     with _state_source(
@@ -313,7 +341,14 @@ class _Session:
 
 
 class _States(_Session):
+    """Random access to electron and spin pairs by source multiplicity and root."""
     def state(self, mult, root):
+        """Return (record, arrays) for a key in ``session.keys``.
+
+        Geometry and active metadata are copied for the caller. A mapped AO
+        array can outlive this session. Unknown keys raise KeyError and a
+        request after context exit raises RuntimeError.
+        """
         rec, arrays = self._request((mult, root))
         # Keep metadata owned by the caller. Mapped AO arrays are read-only.
         for name in ("Z", "xyz_bohr", "active_indices", "active_density"):
@@ -323,13 +358,25 @@ class _States(_Session):
 
 
 class _Matrices(_Session):
+    """Random access to checked AO matrices by exact storage name."""
     def matrix(self, name):
+        """Return the checked read-only AO matrix for an exact name in ``keys``.
+
+        Unknown names raise KeyError. A closed session raises RuntimeError.
+        """
         return self._request(name)
 
 
 @contextmanager
 def open_matrices(path):
-    """Keep the verified source and index open for interactive AO access."""
+    """Open a context for repeated access to an indexed density container.
+
+    Supply the GBW, density or index path. Iterate ``session.keys`` and
+    call ``session.matrix(name)`` for finite, symmetric float64 AO matrices.
+    Each request checks source identity. Context exit waits for active
+    reads and closes the session. Retained views can keep Windows mappings
+    alive. An absent index raises FileNotFoundError.
+    """
     from .density_reader import read_container, checked_matrix
 
     f = Path(path)
@@ -344,7 +391,25 @@ def open_matrices(path):
 
 @contextmanager
 def open_states(path, *, qd=False, active=None, check_natorbs=False, rotations=False):
-    """Reuse setup across interactive requests. Exiting waits for active reads."""
+    """Open a reusable context for state-specific electron and spin densities.
+
+    Use the original common-orbital GBW or its same-stem density file.
+    ``session.keys`` holds (multiplicity, root) labels as stored. Call
+    ``session.state(mult, root)`` for a record with electron and spin traces
+    and an array dictionary with AO densities ``p`` and ``r``, atomic numbers
+    ``Z`` and coordinates ``xyz_bohr``.
+
+    For indexed CAS, ``active=(first, last)`` selects a zero-based inclusive
+    MO window. For the supported unindexed profile, set ``qd=True``, omit
+    ``active`` and keep the matching output. ``check_natorbs=True`` adds a
+    QD comparison with each selected state's saved natural orbitals.
+    With an active space, ``rotations=True`` provides sign-fixed ``rotation``
+    columns and ``active_spin`` in the original active basis. Occupations
+    are in descending order in ``record["nocc"]``.
+
+    Invalid projections raise ValueError. A detected change raises
+    ChangedInput. Context exit waits for active reads and prevents reuse.
+    """
     with _state_source(
         path, qd=qd, active=active, check_natorbs=check_natorbs, rotations=rotations
     ) as source:
@@ -406,7 +471,8 @@ def _stream(args, dest, index=None):
                     or args.allow_ghosts
                     or args.buffered
                 ):
-                    raise ValueError("use the dedicated reader for non-orbital options and exports")
+                    module = "cis_reader" if suffix == ".cis" else "companion_reader"
+                    raise ValueError(f"for this file use python -m orca_parser.binary.{module} --help")
                 if suffix == ".cis":
                     from .cis_reader import inspect_cis
 
@@ -589,6 +655,7 @@ def _records(args, dest, index):
 
 
 def run(args):
+    """Validate batch options, close the optional SQLite index and report runtime statistics."""
     from contextlib import nullcontext
     from .orca_index import SummaryIndex
 
@@ -600,7 +667,7 @@ def run(args):
         or getattr(args, "reference", None)
         or getattr(args, "check_natorbs", False)
     ):
-        raise ValueError("index is for verified summaries only, without export or external comparisons")
+        raise ValueError("--index excludes --export, --fast, --reference and --check-natorbs")
     if args.index and args.out and args.index.absolute() == args.out.absolute():
         raise ValueError("choose different paths for the index and JSONL")
     if args.ram_mib is not None and (args.workers != "auto" or args.ram_mib < 1):
@@ -670,6 +737,7 @@ def _run(args, index):
 
 
 def workers_arg(value):
+    """Accept the adaptive scheduler name or a positive count of reader threads."""
     if value == "auto":
         return value
     number = int(value)
@@ -679,51 +747,152 @@ def workers_arg(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    """Parse the binary batch command and return its exit status."""
+    parser = argparse.ArgumentParser(
+        prog="python -m orca_parser.binary",
+        description="Read completed ORCA files directly. Write one JSON object per line in input order.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples\n"
+            "  %(prog)s files run.gbw run.cis run.hess -j auto --ram-mib 512\n"
+            "  %(prog)s matrices run.densities --index summaries.sqlite\n"
+            "  %(prog)s states run.gbw --mult 3 --roots 0,2 --out states.jsonl\n"
+            "  %(prog)s states run.gbw --qd --export qd-states\n\n"
+            "Use a command with --help for its inputs and selection rules.\n"
+            "Read the offline guide with python -m orca_parser.manual binary.\n"
+            "Single-file readers and optional acceleration\n"
+            "  %(prog)s.read_gbw --help\n"
+            "  %(prog)s.read_densities --help\n"
+            "  %(prog)s.cis_reader --help\n"
+            "  %(prog)s.companion_reader --help\n"
+            "  %(prog)s.build_native --help"
+        ),
+    )
     commands = parser.add_subparsers(dest="action", required=True)
-    for label in ("files", "matrices", "states"):
-        c = commands.add_parser(label)
+    for label, description in (
+        ("files", "Summarize orbital, CIS and companion files or export orbital arrays."),
+        ("matrices", "Read named AO matrices from an indexed density container."),
+        ("states", "Read indexed CAS density pairs or recover unindexed QD-NEVPT2 states."),
+    ):
+        c = commands.add_parser(label, help=description, description=description)
         c.add_argument(
-            "-j", "--workers", type=workers_arg, default=4, help="thread count or auto (default 4)"
+            "-j",
+            "--workers",
+            type=workers_arg,
+            default=4,
+            metavar="N|auto",
+            help="Use N reader threads (default 4) or adapt to available resources with auto.",
         )
-        c.add_argument("--pending", type=int, help="in-flight task limit, default twice --workers")
-        c.add_argument("--ram-mib", type=int, help="estimated in-flight work budget for -j auto")
-        c.add_argument("--index", type=Path, help="local SQLite cache for summaries of completed inputs")
-        c.add_argument("--refresh", action="store_true", help="rebuild requested summaries from data")
         c.add_argument(
-            "--stats", action="store_true", help="report engine, scheduler and cache hits to stderr"
+            "--pending", type=int, help="Limit in-flight tasks (default twice the worker count)."
+        )
+        c.add_argument(
+            "--ram-mib",
+            type=int,
+            help="Set the estimated memory budget in MiB with -j auto. An oversized job runs alone.",
+        )
+        c.add_argument(
+            "--index",
+            type=Path,
+            help="Cache verified summaries in SQLite. Excludes exports, fast scans and reference checks.",
+        )
+        c.add_argument(
+            "--refresh", action="store_true", help="Recompute the selected summaries in --index."
+        )
+        c.add_argument(
+            "--stats",
+            action="store_true",
+            help="Write engine, scheduler and cache statistics as JSON to stderr.",
         )
         target = c.add_mutually_exclusive_group()
-        target.add_argument("--out", type=Path, help="new JSONL file, default stdout")
-        target.add_argument("--export", type=Path, help="new directory with NPZs and index.jsonl")
-        c.add_argument("--uncompressed", action="store_true", help="faster, larger NPZs")
+        target.add_argument("--out", type=Path, help="Write a new JSONL file (default stdout).")
+        target.add_argument(
+            "--export", type=Path, help="Create a directory with one NPZ per record and index.jsonl."
+        )
+        c.add_argument("--uncompressed", action="store_true", help="Skip NPZ compression with --export.")
         if label == "files":
-            c.add_argument("paths", type=Path, nargs="+")
             c.add_argument(
-                "--fast", action="store_true", help="skip the coefficient scan for metadata only"
+                "paths",
+                type=Path,
+                nargs="+",
+                help="GBW-family, .cis, .opt, .hess, .engrad, .property.txt or _property.txt files. "
+                "Only orbital files support --export and the orbital options below.",
             )
-            c.add_argument("--allow-ghosts", action="store_true")
-            c.add_argument("--mo", type=ids, help="zero-based, inclusive list, e.g. 2:7")
-            c.add_argument("--channel", type=int)
             c.add_argument(
-                "--buffered", action="store_true", help="private bytes instead of memory mapping"
+                "--fast",
+                action="store_true",
+                help="Skip the full coefficient scan for metadata only. Excludes --export, --index and --reference.",
             )
-            c.add_argument("--kind", choices=KINDS)
-            c.add_argument("--reference", type=Path, help="index one shared ORCA output once")
+            c.add_argument(
+                "--allow-ghosts", action="store_true", help="Accept ghost centers with zero nuclear charge."
+            )
+            c.add_argument(
+                "--mo", type=ids, help="Select zero-based MO indices and inclusive ranges, e.g. 0,2:7."
+            )
+            c.add_argument(
+                "--channel", type=int, help="Select 0 for spatial or alpha, 1 for beta (default all)."
+            )
+            c.add_argument(
+                "--buffered",
+                action="store_true",
+                help="Read coefficients into private memory without a file mapping.",
+            )
+            c.add_argument(
+                "--kind",
+                choices=KINDS,
+                metavar="FAMILY",
+                help="Override suffix-based orbital semantics. Choose from " + ", ".join(KINDS) + ".",
+            )
+            c.add_argument(
+                "--reference",
+                type=Path,
+                help="Check one family (NTO, QRO or QD .natorbs) against a shared ORCA .out by filename.",
+            )
+        elif label == "matrices":
+            c.add_argument(
+                "path",
+                type=Path,
+                help="Path to .densities, .densitiesinfo or .gbw identifying a matching density and index pair.",
+            )
+            c.add_argument(
+                "--name",
+                dest="names",
+                action="append",
+                metavar="NAME",
+                help="Select an exact index name. Repeat to set the order (default all).",
+            )
         else:
-            c.add_argument("path", type=Path)
-            if label == "matrices":
-                c.add_argument("--name", dest="names", action="append", help="exact index name, repeatable")
-            else:
-                c.add_argument("--mult", type=int)
-                c.add_argument("--roots", type=ids)
-                c.add_argument("--active")
-                c.add_argument("--qd", action="store_true")
-                c.add_argument("--check-natorbs", action="store_true")
+            c.add_argument(
+                "path",
+                type=Path,
+                help="Path to .gbw, .densities or .densitiesinfo. Keep the GBW, density and index together for CAS.",
+            )
+            c.add_argument("--mult", type=int, help="Filter by spin multiplicity (default all).")
+            c.add_argument(
+                "--roots",
+                type=ids,
+                help="With --mult, select source root numbers or inclusive ranges, e.g. 0,2:4.",
+            )
+            c.add_argument(
+                "--active",
+                metavar="FIRST:LAST",
+                help="Project indexed CAS densities onto this zero-based inclusive MO range to obtain occupations. Omit for AO traces only.",
+            )
+            c.add_argument(
+                "--qd",
+                action="store_true",
+                help="Recover supported unindexed QD-NEVPT2 states using the original GBW and matching .out. Omit --active because the output defines the window.",
+            )
+            c.add_argument(
+                "--check-natorbs",
+                action="store_true",
+                help="With --qd, compare recovered rotations against matching .natorbs files. Excludes --index.",
+            )
     return run(parser.parse_args())
 
 
 def cli():
+    """Run the batch CLI with one BLAS thread per worker and concise input errors."""
     # Only a CLI process owns BLAS settings.
     for name in ("MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "BLIS_NUM_THREADS"):
         os.environ[name] = "1"

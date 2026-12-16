@@ -12,12 +12,27 @@ from .orca_kernels import LIBRARY
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--cc", help="path to GCC, Clang or Zig")
+    """Compile and self-test the optional native library before publishing it."""
+    p = argparse.ArgumentParser(
+        prog="python -m orca_parser.binary.build_native",
+        description="Build and test optional C kernels in the per-user ORCAParser cache.\n"
+        "Set ORCA_READER_NATIVE_DIR for another directory. Existing files are preserved.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Example\n  %(prog)s --cc clang\n\n"
+            "Use ORCA_READER_ENGINE=auto to load a compatible library when available,\n"
+            "numpy for portable checks or native to require acceleration after building."
+        ),
+    )
+    p.add_argument(
+        "--cc",
+        metavar="COMPILER",
+        help="Compiler executable name or path. Automatic detection tries GCC, Clang and Zig in that order.",
+    )
     args = p.parse_args()
     cc = args.cc or shutil.which("gcc") or shutil.which("clang") or shutil.which("zig")
     if not cc:
-        p.error("install a compiler or use NumPy")
+        p.error("pass --cc with the path to GCC, Clang or Zig, or use ORCA_READER_ENGINE=numpy")
     cmd = [cc]
     if Path(cc).stem.lower() == "zig":
         cmd += ["cc"]

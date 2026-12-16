@@ -84,6 +84,12 @@ VECTOR_NAMES = {
 
 
 def orbital_kind(path, override=None):
+    """Return the validated kind override or infer a family from the filename.
+
+    Compound names such as ``job.loc.gbw`` retain their derivative kind.
+    A name is a hint for vector semantics. The reader checks file layout
+    separately and falls back to raw vectors for generic names.
+    """
     if override not in (None, "auto"):
         require(override in KINDS, "unknown orbital kind")
         return override
@@ -99,6 +105,12 @@ def orbital_kind(path, override=None):
 
 @dataclass(frozen=True)
 class Shell:
+    """One contracted shell in original AO order.
+
+    ``atom`` and ``first`` are zero-based atom and starting AO indices.
+    ``l`` is angular momentum. ``exp`` contains exponents in inverse square
+    bohr and ``coef`` holds the stored contraction coefficients.
+    """
     atom: int
     l: int
     first: int
@@ -126,9 +138,11 @@ class _Basis:
     words: tuple
 
     def arrays(self):
+        """Return read-only float64 views of the stored exponents and coefficients."""
         return (np.frombuffer(self.exponents, "<f8"), np.frombuffer(self.coefficients, "<f8"))
 
     def materialize(self, writable=False):
+        """Build the ordered shell tuple, copying primitive arrays for writable access."""
         a, c = self.arrays()
         if writable:
             a, c = a.copy(), c.copy()
@@ -228,6 +242,19 @@ _reuse_export = lru_cache(maxsize=16)(_basis_export)
 
 @dataclass(frozen=True)
 class GBW:
+    """Decoded GBW-family geometry, basis, orbital sets and metadata.
+
+    ``xyz`` contains Cartesian positions in bohr. ``Z`` and ``charge`` hold
+    atomic numbers and nuclear charges. ``C[channel, AO, MO]`` stores real
+    float64 coefficients with zero-based indices. Read ``vector_names``
+    before interpreting the legacy ``occ`` and ``energy`` attributes. Only
+    ``energies_Eh`` identifies orbital energies in hartree. Derivatives can
+    store weights or unassigned vectors in the same slots.
+
+    A mapped coefficient view keeps its backing input alive. Copy the
+    needed columns and release the GBW and any other views before changing
+    or removing the original file.
+    """
     source: Path
     profile: str
     Z: np.ndarray
@@ -248,25 +275,31 @@ class GBW:
 
     @property
     def n(self):
+        """Return the AO dimension and stored number of orbital columns per channel."""
         return self.C.shape[1]
 
     @property
     def vector_names(self):
+        """Return the semantic names of the two vectors, using raw names when unknown."""
         return VECTOR_NAMES.get(self.kind, ("raw_vector1", "raw_vector2"))
 
     @property
     def ghosts(self):
+        """Return the atom mask identifying zero nuclear charges."""
         return self.charge == 0
 
     @property
     def raw_vector1(self):
+        """Return the first stored vector for each channel, also exposed as ``occ``."""
         return self.occ
 
     @property
     def raw_vector2(self):
+        """Return the second stored vector for each channel, also exposed as ``energy``."""
         return self.energy
 
     def require_state_source(self):
+        """Raise ValueError unless this is a common-orbital parent GBW without ghosts."""
         require(
             self.kind == "gbw"
             and self.source.suffix.lower() == ".gbw"
@@ -276,6 +309,11 @@ class GBW:
         )
 
     def columns(self, indices, channel=0, *, nonzero=False):
+        """Copy finite coefficients as [AO, selected MO] in the requested order.
+
+        Use distinct zero-based MO indices and a zero-based channel. Set
+        ``nonzero=True`` to reject unpopulated columns, for example in an NTO set.
+        """
         ix = np.asarray(indices)
         require(
             ix.ndim == 1
@@ -295,7 +333,11 @@ class GBW:
         return arr
 
     def overlap(self, spin=0):
-        """Only valid for complete, full-rank orthonormal orbital bases."""
+        """Infer the AO metric S satisfying C.T @ S @ C = I for one channel.
+
+        Requires a complete, full-rank orthonormal set. Incomplete, singular
+        or NTO sources raise ValueError. Use the original GBW metric instead.
+        """
         require(self.kind != "nto", "NTO sets can be incomplete; use the parent GBW metric")
         require(0 <= spin < len(self.C), "invalid spin channel")
         c = self.C[spin]
@@ -317,7 +359,14 @@ class GBW:
     def save(
         self, file, indices=None, channel=None, *, nto_pair=None, occupation_check=None, compressed=True
     ):
-        """Save all or selected columns. Keep original indices and vector meaning."""
+        """Write coefficients, basis and metadata to a new NPZ file or binary stream.
+
+        By default all channels and MO columns are included. Use zero-based
+        ``indices`` and ``channel`` to select a subset. The archive retains the
+        original indices and semantic vector names. Optional ``nto_pair`` and
+        ``occupation_check`` records must match the selection. Filesystem paths
+        are published atomically and an existing destination raises FileExistsError.
+        """
         if isinstance(file, (str, os.PathLike)):
             dest = Path(file)
             if not str(dest).endswith(".npz"):
@@ -415,6 +464,7 @@ class GBW:
 
 
 def check_finite(coefficients):
+    """Raise ValueError on nonfinite MO coefficients using native or chunked NumPy checks."""
     from .orca_kernels import finite_scan
 
     result = finite_scan(coefficients)
@@ -428,12 +478,17 @@ def check_finite(coefficients):
 
 
 def read(path, *, kind=None, mapped=False, check=True, allow_ghosts=False, buffered=False, readonly=False):
-    """Read a complete file. mapped=True keeps C on disk in a read-only mapping.
+    """Decode a real ptr40 or ptr72 orbital container into a GBW record.
 
-    check=False skips only the O(n²) coefficient scan for metadata inspection.
-    Positions and all block boundaries are checked in both modes.
-    buffered=True takes a private copy through the orbital boundary without
-    mapping a file. readonly=True protects the arrays for shared use.
+    Set ``kind`` for a renamed file. The default infers vector semantics
+    from the filename. ``allow_ghosts=True`` admits zero nuclear charges.
+    Unsupported charges, layouts and inconsistent blocks raise ValueError.
+    ``check=False`` skips only the full coefficient scan for metadata access.
+
+    By default coefficients are copied. ``mapped=True`` retains a read-only
+    file mapping. ``buffered=True`` reads a private buffer through the orbital
+    boundary. These options are mutually exclusive. ``readonly=True`` marks
+    returned arrays read-only. For shared access prefer ``checked_read``.
     """
     path = Path(path)
     flavor = orbital_kind(path, kind)

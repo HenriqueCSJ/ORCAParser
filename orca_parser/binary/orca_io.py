@@ -15,6 +15,7 @@ class ChangedInput(OSError):
 
 
 def identity(st):
+    """Return device, inode, byte size and nanosecond modification and ctime fields."""
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
@@ -56,6 +57,13 @@ else:
 
 @contextmanager
 def stable_open(path, expected=None):
+    """Yield (binary stream, file identity, validation callback) for a regular input.
+
+    The optional ``expected`` stamp must match at open. The callback checks
+    the descriptor and, on POSIX, the current path. It runs again on normal
+    exit. An identity mismatch raises ChangedInput. Windows allows concurrent
+    readers but denies writing or deleting a file held by this context.
+    """
     path = Path(path).absolute()
     with _reader(path) as f:
         stat0 = os.fstat(f.fileno())
@@ -79,6 +87,7 @@ def stable_open(path, expected=None):
 
 @contextmanager
 def guard(paths):
+    """Open each distinct path and yield a callback that rechecks all inputs."""
     with ExitStack() as stack:
         inputs = [stack.enter_context(stable_open(p)) for p in dict.fromkeys(paths)]
 
@@ -91,6 +100,10 @@ def guard(paths):
 
 def pread_exact(f, offset, count):
     # A private bytes buffer cannot be invalidated by a later truncate.
+    """Return a private byte buffer from a byte offset without moving a shared cursor.
+
+    Requires ``os.pread``. A short read raises ChangedInput.
+    """
     if not hasattr(os, "pread"):
         raise NotImplementedError("use a private file descriptor or a guarded mapping")
     buf = os.pread(f.fileno(), count, offset)
@@ -196,6 +209,11 @@ def staged(path, *, directory=False, validate=None):
 
 @contextmanager
 def atomic_output(path, *, validate=None):
+    """Yield a binary stream and publish its file only on successful exit.
+
+    If provided, ``validate()`` runs after the stream closes and before
+    publication. An existing destination raises FileExistsError.
+    """
     with staged(path, validate=validate) as scratch:
         with scratch.open("xb") as f:
             yield f

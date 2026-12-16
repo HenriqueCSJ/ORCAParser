@@ -72,7 +72,14 @@ class _SpinBlocks:
 
 
 class QD:
-    """Explicit, narrow profile. Each exported state must pass its own checks."""
+    """Recover the supported unindexed QD-NEVPT2 layout from one completed job.
+
+    Supply a path with matching .densities, .gbw and .out siblings. A
+    .densitiesinfo file or ambiguous printed active window is an error.
+    Construction checks the layout and active occupations for all states.
+    State reads additionally verify the selected AO densities. Use
+    ``open_states(path, qd=True)`` for guarded, reusable access.
+    """
 
     def __init__(self, path, *, positional=False):
         self.data = Path(path).with_suffix(".densities")
@@ -158,6 +165,13 @@ class QD:
         )
 
     def state(self, mult, root):
+        """Return (summary, arrays) for a printed multiplicity and root.
+
+        The electron matrix ``p`` combines core and active contributions. The
+        spin matrix ``r`` comes from the saved AO block. Metric traces and
+        per-atom Mulliken values must match the output. Offsets are in bytes.
+        A missing state, asymmetric spin matrix or failed check raises ValueError.
+        """
         key = (mult, root)
         require(key in self.index, "state absent from QD output")
         i, name, values = self.index[key]
@@ -205,7 +219,12 @@ class QD:
         )
 
     def check_natorbs(self, summary, fields):
-        """Cross-check the natural-orbital rotation independently of the raw vector."""
+        """Check the selected natural orbitals against the active density and AO metric.
+
+        Update the summary with rotation error and raw-vector discrepancies.
+        An inconsistent geometry, basis or rotation raises ValueError. Raw
+        vector differences are reported without changing the recovered occupations.
+        """
         x = read(
             self.data.with_name(summary["orbital_file"]),
             mapped=os.name == "nt",

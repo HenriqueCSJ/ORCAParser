@@ -9,6 +9,7 @@ from .orca_io import stable_open
 
 
 def output_for(path):
+    """Derive a same-job .out path, accounting for state-specific NTO and NATORBS names."""
     p = Path(path)
     return p.with_name(
         re.sub(r"(?i)(?:\.[st]\d+\.nto|\.mult\.\d+\.iroot\.\d+\..*?\.natorbs|\.[^.]+)$", ".out", p.name)
@@ -55,7 +56,10 @@ def _active_range(mm):
 
 
 def active_range(path):
-    """Return a unique printed inclusive window, never infer from occupations."""
+    """Read one unambiguous zero-based, inclusive MO range from the output.
+
+    Missing, inconsistent or conflicting printed ranges raise ValueError.
+    """
     with stable_open(path) as (f, _, _), mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
         return _active_range(data)[:2]
 
@@ -215,6 +219,11 @@ def check_record(g, entry):
 
 
 def check_output(g, path=None):
+    """Check an orbital record against its exact filename in a matching ORCA output.
+
+    For NTO, QRO or QD NATORBS records, return comparison details and
+    ``ok``. Missing and ambiguous references raise ValueError.
+    """
     p = output_for(g.source) if path is None else Path(path)
     entries = parse_output(p, g.kind)
     require(g.source.name in entries, "no matching orbital filename in ORCA output")
@@ -223,7 +232,12 @@ def check_output(g, path=None):
 
 
 def paired_weights(g, first_particle, channel=0, threshold=0.001):
-    """Explicit boundary, no eigenvector assignment from arbitrary degeneracies."""
+    """Match mirrored NTO weights around a supplied zero-based particle boundary.
+
+    Use a zero-based channel and a positive weight threshold. Returned
+    pair numbers start at one. The check preserves stored orbital order
+    and makes no unique assignment within degenerate spaces.
+    """
     require(g.kind == "nto" and 0 <= channel < len(g.C), "expected an NTO and valid channel")
     require(
         0 < first_particle < g.n and np.isfinite(threshold) and threshold > 0,

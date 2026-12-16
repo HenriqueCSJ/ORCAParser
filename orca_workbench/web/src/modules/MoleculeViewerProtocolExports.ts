@@ -1,3 +1,4 @@
+import { fieldGuide, fieldRecipeSteps, isOrbitalSourceCandidate } from "./fieldSourceGuidance";
 import { exportMoleculeMeasurements } from "./moleculeMeasurement";
 import { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent as ReactSyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 
@@ -419,7 +420,7 @@ export function buildMoleculeRenderBudgetManifest({
       "NGL: WebGL viewer with representations, picking, labels, distance/contact representations, and CUBE/volume/surface support.",
       "Mol*: 3D canvas, selection mode, measurements panel, screenshot/state snapshot, and volume/segmentation workflows.",
       "3Dmol.js: GLViewer style, label, shape, surface, volume-data, and explicit render APIs.",
-      "ORCA: cube/plt generation through orca_plot/%plots is required before volumetric property rendering."
+      "Workbench can generate fields from supported saved or printed wavefunctions. Other sources can use the external orca_plot/%plots route."
     ],
     exports: [
       "orca-molecule-structure.svg",
@@ -508,8 +509,8 @@ export function buildMoleculeViewerCapabilityRows({
   const volumeEvidence = hasAnySurface
     ? `${inventory.surfaceFiles.length} cube/plt artifact(s): ${joinLimitedFileNames(inventory.surfaceFiles, 2)}`
     : hasWavefunctionSource
-      ? `plot source available: ${joinLimitedFileNames([...inventory.wavefunctionFiles, ...inventory.densityContainerFiles], 2)}`
-      : "no cube/plt or wavefunction sidecar detected.";
+      ? `candidate source: ${joinLimitedFileNames([...inventory.wavefunctionFiles, ...inventory.densityContainerFiles], 2)}`
+      : "No volume or wavefunction appears in the output list. Check the calculation folder in Densities.";
   const measurementEvidence = measurement
     ? `${measurementModeLabel(measurementMode)} ${measurement.valueLabel}; atom order ${measurement.atoms.map((atom) => `${atom.symbol}${atom.row}`).join("-")}.`
     : `${measurementModeLabel(measurementMode)} tool ready; no complete ordered measurement selected.`;
@@ -553,7 +554,7 @@ export function buildMoleculeViewerCapabilityRows({
       bestPractice: "Atomic scalar coloring must identify the property source and must not be confused with volumetric density, ESP, spin density, or orbital surfaces.",
       currentEvidence: propertyEvidence,
       workbenchRole: "Use Workbench for parser-indexed charge/spin overlays, signed labels, net checks, and local contrast around selected atoms.",
-      handoff: "For electrostatic potential or density maps, generate cube/plt grids and load them as true volumes/surfaces.",
+      handoff: `${fieldGuide.electron} ${fieldGuide.esp}`,
       source: "ORCA plotting/ESP workflow plus WebGL surface-volume viewer patterns.",
       status: activePropertyScheme ? "warn" : "ok"
     },
@@ -572,8 +573,8 @@ export function buildMoleculeViewerCapabilityRows({
       label: "Surface and volume rendering",
       bestPractice: "Density, ESP, spin-density, and orbital claims require volumetric artifacts with grid, isovalue, color, phase, and file provenance.",
       currentEvidence: volumeEvidence,
-      workbenchRole: "Workbench gates volume claims and exports the ORCA surface recipe and readiness JSON.",
-      handoff: "Use NGL/Mol*/3Dmol.js/ChimeraX-style volume rendering for cube/plt inspection and publication surface figures.",
+      workbenchRole: "Workbench generates supported fields, imports CUBE grids and exports a recipe and readiness JSON.",
+      handoff: fieldGuide.saved,
       source: "NGL surface/volume docs, 3Dmol.js GLViewer surface APIs, Mol* volume display, and ORCA orca_plot/%plots.",
       status: surfaceStatus
     },
@@ -593,7 +594,7 @@ export function buildMoleculeViewerCapabilityRows({
       bestPractice: "Publication figures need display state, labels, surface files, isovalues, color convention, resolution, and the final image archived together.",
       currentEvidence: hasAnySurface
         ? "surface artifacts plus Workbench SVG/protocol export are available."
-        : "Workbench SVG/protocol export ready; volumetric figure sidecars still missing.",
+        : "View protocol available. Check Densities for generated fields and imported grids.",
       workbenchRole: "Export the structure SVG, view protocol, surface readiness, and recipe from Workbench before making final figures.",
       handoff: "Use ray tracing or high-quality WebGL image export for transparent surfaces, anti-aliasing, and final publication panels.",
       source: "Mol* image/movie export docs, ChimeraX image workflow, Avogadro/NGL/3Dmol-style surface visualization.",
@@ -652,7 +653,7 @@ export function buildMoleculeViewerCapabilityManifest({
       "NGL and 3Dmol.js: WebGL molecular viewers expose representation styles, labels, selection, and surface/volume APIs.",
       "Mol*: display presets, measurements, and image/movie export make view state and output quality explicit.",
       "ChimeraX: label, measurement, electrostatic-coloring, and image workflows separate annotation from volumetric data.",
-      "ORCA: orca_plot/%plots and ESP workflows create cube/plt artifacts required for density, spin-density, ESP, and orbital surfaces."
+      "ORCA orca_plot/%plots can supply external grids. Workbench generates supported density and orbital grids directly. ESP needs a separate potential grid."
     ],
     exports: [
       "orca-molecule-viewer-capabilities.json",
@@ -739,10 +740,10 @@ export function buildMoleculeViewerHandoffRows({
     {
       key: "volume-surface-handoff",
       target: "Volume / surface handoff",
-      useCase: hasAnySurface ? `${inventory.surfaceFiles.length} surface artifact(s)` : hasWavefunctionSource ? "plot source present" : "surface sidecars needed",
+      useCase: hasAnySurface ? `${inventory.surfaceFiles.length} surface artifact(s)` : hasWavefunctionSource ? "candidate source listed" : "check for matching sources",
       recipe: hasAnySurface
-        ? `Load ${joinLimitedFileNames(inventory.surfaceFiles, 2)} with cube/plt isovalue and color rules.`
-        : "Generate Gaussian cube or gOpenMol plt files with ORCA orca_plot/%plots before volume rendering.",
+        ? `Verify ${joinLimitedFileNames(inventory.surfaceFiles, 2)}. Import CUBE in Densities or open PLT in a compatible viewer.`
+        : `${fieldGuide.saved} ${fieldGuide.printed}`,
       evidence: hasAnySurface
         ? "cube/plt-like artifacts were listed by the parser output inventory."
         : hasWavefunctionSource
@@ -888,15 +889,15 @@ export function buildMoleculeSurfaceReadinessRows({
   const electronDensityEvidence = hasElectronDensity
     ? joinLimitedFileNames(inventory.electronDensityFiles, 2)
     : hasWavefunctionSource
-      ? `source ready: ${joinLimitedFileNames([...inventory.wavefunctionFiles, ...inventory.densityContainerFiles], 2)}`
-      : "no density cube or wavefunction sidecar";
+      ? `candidate source: ${joinLimitedFileNames([...inventory.wavefunctionFiles, ...inventory.densityContainerFiles], 2)}`
+      : "no density grid or wavefunction in output list";
   const espEvidence = hasEsp && hasElectronDensity
     ? `${joinLimitedFileNames(inventory.electronDensityFiles, 1)} + ${joinLimitedFileNames(inventory.espFiles, 1)}`
     : hasEsp
       ? `${joinLimitedFileNames(inventory.espFiles, 2)} without matched electron-density surface`
       : hasWavefunctionSource
         ? "generate electron density and ESP cubes from the same ORCA density"
-        : "no ESP cube or density source";
+        : "no ESP cube or density source listed";
   const activePropertyEvidence = activePropertyScheme
     ? `${activePropertyScheme.label} ${activePropertyScheme.kind}, ${activePropertyScheme.rows.length} atom row(s)`
     : "element colors only";
@@ -917,11 +918,11 @@ export function buildMoleculeSurfaceReadinessRows({
     {
       key: "electron-density-surface",
       target: "Electron-density surface",
-      requirement: "ORCA electron-density figures need an ElDens cube/plt/grid artifact and a recorded isovalue or cutoff.",
+      requirement: "Use a generated or imported electron-density grid with the exact density record and isovalue.",
       currentEvidence: electronDensityEvidence,
       viewerAction: hasElectronDensity
-        ? "Hand off the density cube/plt to a volumetric viewer and keep the Workbench molecule view as coordinate/protocol context."
-        : "Run orca_plot on the gbw/density source and export a Gaussian cube or gOpenMol plt before drawing a surface.",
+        ? "Verify the source and geometry. Import CUBE in Densities or use an external viewer for PLT."
+        : fieldGuide.electron,
       reportingRule: "Report density source, cube/grid format, grid intervals, isovalue, opacity, and color map.",
       status: hasElectronDensity ? "ok" : hasWavefunctionSource ? "warn" : "missing"
     },
@@ -932,39 +933,39 @@ export function buildMoleculeSurfaceReadinessRows({
       currentEvidence: espEvidence,
       viewerAction: hasEsp && hasElectronDensity
         ? "Map the ESP cube onto the electron-density isosurface; do not substitute atom charges for the ESP."
-        : "Generate both electron-density and electrostatic-potential cubes before using electrostatic surface language.",
+        : fieldGuide.esp,
       reportingRule: "Report density isovalue, ESP range, palette, transparency, and density provenance.",
       status: hasEsp && hasElectronDensity ? "ok" : hasWavefunctionSource || hasEsp || hasElectronDensity ? "warn" : "missing"
     },
     {
       key: "spin-density-surface",
       target: "Spin-density surface",
-      requirement: "Spin localization figures require a spin-density cube/plt, not only atom-indexed spin populations.",
+      requirement: "Spin localization requires a signed spin-density grid with a verified source.",
       currentEvidence: hasSpinDensity
         ? joinLimitedFileNames(inventory.spinDensityFiles, 2)
         : hasWavefunctionSource
-          ? "spin-density plot can be generated if the ORCA density is available"
+          ? "check for a supported spin-density record"
           : "no spin-density artifact",
       viewerAction: hasSpinDensity
         ? "Render signed positive/negative spin-density isosurfaces and keep local spin populations as annotations only."
-        : "Use the active atom-color overlay only as population evidence until a spin-density cube is generated.",
+        : fieldGuide.spin,
       reportingRule: "Report spin-density source, signed isovalues, colors, grid, and whether the wavefunction is unrestricted/open-shell.",
       status: hasSpinDensity ? "ok" : hasWavefunctionSource || activePropertyScheme?.kind === "spin" ? "warn" : "missing"
     },
     {
       key: "orbital-natural-orbital-surface",
       target: "MO / natural-orbital surface",
-      requirement: "Orbital pictures require cube/plt files with MO number or natural-orbital source plus ORCA operator.",
+      requirement: "Verify the orbital grid against the MO or natural-orbital source, index, geometry and spin channel.",
       currentEvidence: hasOrbitalSurface
         ? joinLimitedFileNames(inventory.orbitalSurfaceFiles, 2)
         : hasWavefunctionSource
-          ? `plot source ready: ${joinLimitedFileNames([...inventory.wavefunctionFiles, ...inventory.densityContainerFiles], 2)}`
+          ? `plot candidate source: ${joinLimitedFileNames([...inventory.wavefunctionFiles, ...inventory.densityContainerFiles], 2)}`
           : hasAnySurface
             ? "surface files exist but orbital identity is not obvious from filenames"
-            : "no orbital cube/plt or wavefunction sidecar",
+            : "no orbital grid or matching sidecar listed",
       viewerAction: hasOrbitalSurface
-        ? "Load signed orbital surfaces and keep MO index/operator in the exported protocol."
-        : "Use orca_plot or %plots to generate Gaussian cube/gOpenMol plt surfaces for selected orbitals.",
+        ? "Verify the orbital and geometry before rendering. Keep the MO index and operator in the protocol."
+        : fieldGuide.orbital,
       reportingRule: "Report orbital index, spin operator, occupation context, isovalue, phase colors, and grid resolution.",
       status: hasOrbitalSurface ? "ok" : hasWavefunctionSource || hasAnySurface ? "warn" : "missing"
     },
@@ -974,7 +975,7 @@ export function buildMoleculeSurfaceReadinessRows({
       requirement: "Atom-indexed charge/spin colors are population partitions; they are not volumetric ESP, density, or orbital surfaces.",
       currentEvidence: activePropertyEvidence,
       viewerAction: activePropertyScheme
-        ? "Use the overlay for local population contrast while keeping ESP/density/orbital claims gated by cube artifacts."
+        ? "Use the overlay for population contrast. Surface claims require a verified spatial grid."
         : "Keep element colors as identity only; select a charge/spin scheme for atom-indexed population inspection.",
       reportingRule: "Report scheme, net sum, mapped atoms, and non-observable status whenever atom colors encode population values.",
       status: activePropertyScheme ? "warn" : "ok"
@@ -989,8 +990,8 @@ export function buildMoleculeSurfaceReadinessRows({
           ? "pickable molecule plus global dipole vector; no volumetric surface files"
           : "pickable molecule; no volumetric surface files",
       viewerAction: hasAnySurface
-        ? "Use NGL/Mol*/ChimeraX/Molekel-style surface rendering for volumes; keep Workbench JSON beside the figure."
-        : "Export the view protocol now and generate cube/plt sidecars before publication surface figures.",
+        ? "Inspect the verified volume in Workbench or a compatible viewer. Keep its source and view settings."
+        : "Use Densities to generate or import the field. Save the view settings and grid alongside the figure.",
       reportingRule: "Archive view protocol, surface readiness JSON, surface recipe, cube/plt files, and final rendered image together.",
       status: hasAnySurface ? "ok" : "warn"
     }
@@ -1072,7 +1073,8 @@ export function buildMoleculeSurfaceReadinessRecipe(job: WorkbenchJob | null, ro
     "# Keep the Workbench molecule view protocol with every rendered surface figure.",
     `# Surface targets still needing attention: ${missingTargets}`,
     "",
-    "# Launch ORCA's plot utility on the wavefunction/density sidecar:",
+    ...fieldRecipeSteps(),
+    "# Optional orca_plot route for a compatible GBW:",
     `orca_plot ${baseName}.gbw -i`,
     "",
     "# Electron density surface:",
@@ -1082,17 +1084,17 @@ export function buildMoleculeSurfaceReadinessRecipe(job: WorkbenchJob | null, ro
     "#   report: density source, grid, isovalue, opacity, and color map",
     "",
     "# ESP mapped to electron density:",
-    "#   generate electron-density cube and ESP cube from the same ORCA state density",
+    "#   " + fieldGuide.esp,
     "#   render the density isosurface and color it by the ESP cube",
     "#   example ChimeraX pattern: volume #3 hide; volume #2 level 0.001; color electrostatic #2 map #3 range full palette ^rainbow key true transparency 60",
     "",
     "# Spin density:",
-    "#   generate the spin-density cube/plt when available",
+    "#   " + fieldGuide.spin,
     "#   render signed positive/negative isosurfaces; do not replace this with atom spin populations",
     "",
     "# Molecular orbitals / natural orbitals:",
     "#   record MO number and operator: 0 for restricted/alpha, 1 for beta in UHF/UKS",
-    "#   record natural-orbital source (UNO/UCO/localized/NBO) when not plotting canonical MOs",
+    "#   record the orbital set. NBO, NTO and UCO plots use an external workflow.",
     "#   report isovalue, phase colors, grid, and file format"
   ].join("\n");
 }
@@ -1105,7 +1107,7 @@ export function moleculeSurfaceArtifactInventory(job: WorkbenchJob | null) {
   const spinDensityFiles = surfaceFiles.filter(isSpinDensitySurfaceArtifact);
   const espFiles = surfaceFiles.filter(isEspSurfaceArtifact);
   const orbitalSurfaceFiles = surfaceFiles.filter(isOrbitalSurfaceArtifact);
-  const wavefunctionFiles = paths.filter((path) => /\.(gbw|molden|molden\.input|mkl|uno|uco|loc)$/i.test(path));
+  const wavefunctionFiles = paths.filter(isOrbitalSourceCandidate);
   const densityContainerFiles = paths.filter((path) => /(^|[\\/])[^\\/]*\.densities$/i.test(path) || /(^|[\\/])orca\.densities$/i.test(path));
   return {
     xyzFiles,

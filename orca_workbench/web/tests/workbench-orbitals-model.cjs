@@ -77,7 +77,13 @@ const candidate = model.orbitalSurfaceEvidence(["fixture.mo0a.cube"]);
 assert.equal(candidate.selectedOrbitalVerified, false, "Filename alone does not verify selected source/block/geometry");
 assert.notEqual(candidate.status, "ready");
 assert.equal(candidate.candidates.length, 1);
-assert.equal(model.orbitalSurfaceEvidence(["fixture.gbw"]).status, "generate", "Wavefunction is only an external generation route");
+assert.equal(model.orbitalSurfaceEvidence(["fixture.gbw"]).status, "generate", "A wavefunction is a generation candidate, never a validated surface");
+
+for (const suffix of ["qro", "uno", "loc", "natorbs", "loc.gbw"]) {
+  const evidence = model.orbitalSurfaceEvidence(["job." + suffix]);
+  assert.equal(evidence.status, "generate");
+  assert.equal(evidence.selectedOrbitalVerified, false);
+}
 
 const state = { sourceId: sources[1].id, selectedBySource: { [sources[0].id]: sources[0].orbitals[1].id, [sources[1].id]: sources[1].orbitals[0].id } };
 assert.equal(model.validOrbitalSelection(state, sources).selected.sourcePath, second.path);

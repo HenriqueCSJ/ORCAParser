@@ -94,8 +94,8 @@ export const WORKBENCH_MODULE_PRESENTATION: Record<BuiltinWorkbenchModuleId, Wor
   },
   density: {
     primaryQuestion: "Which density was analyzed, and what volumetric artifacts are available?",
-    recommendedView: "Density source and surface-readiness view with electron/spin/ESP/difference choices, method qualification, cube/grid/isovalue settings, and dipole links.",
-    auditSignal: "Missing density source, ORCA plot keyword, sidecar files, cube availability, compatible grid, isovalue/format provenance, surface type, density differences, population overlay, or dipoles.",
+    recommendedView: "Generate a field from the exact saved density or orbital set with the Parser binary reader, choose a complete printed source or import a CUBE grid.",
+    auditSignal: "Check the record name, reader, method, root or ensemble, grid compatibility and isovalue. Include the ORCA plot keyword if an external utility was used.",
     scientistCaution: "Density-derived surfaces need grid provenance before visual chemical interpretation; atom-colored population maps are overlays, not density, ESP, or spin-density surfaces.",
     evidenceChecklist: ["density analysis pass", "density kind", "sidecar artifacts", "cube/grid readiness", "compatible grid", "isovalue/grid/format", "surface type", "dipole linkage"]
   },
@@ -171,9 +171,9 @@ export const WORKBENCH_MODULE_PRESENTATION: Record<BuiltinWorkbenchModuleId, Wor
   },
   raw: {
     primaryQuestion: "What exactly did ORCA Parser expose before interpretation?",
-    recommendedView: "Schema-aware raw payload browser with selected JSON scope, shape summaries, row arrays, path highlights, table links, snapshots, and preview state.",
+    recommendedView: "Inspect parsed JSON, table links and snapshots. Use Binary companion files for file summaries, states and matrix previews.",
     auditSignal: "Missing selected groups, object/array shape, row arrays, clipping state, snapshot availability, table linkage, path taxonomy, or export size.",
-    scientistCaution: "Raw JSON is an audit layer; scientific interpretation still belongs in the property modules, and sampled browser previews must not be mistaken for truncated exports.",
+    scientistCaution: "Binary matrix JSON contains a preview of up to 8 × 8 entries and full matrix extrema. Use the Parser reader.matrix API to read the complete array.",
     evidenceChecklist: ["selected parser groups", "selected JSON scope", "JSON shape summary", "row-array extraction", "path highlights", "table reuse linkage", "snapshot views", "preview clipping state"]
   },
   exports: {

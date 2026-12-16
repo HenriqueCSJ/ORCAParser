@@ -1,3 +1,4 @@
+import { fieldGuide } from "./fieldSourceGuidance";
 import { useMemo, useState } from "react";
 
 import type { PropertiesResponse } from "../api";
@@ -702,7 +703,7 @@ function buildElectrostaticsClaimRouteRows(
             ? "ESP cube/plot present; electron-density carrier missing."
             : "No density/ESP cube pair is linked to this parse.",
       requiredEvidence: "Needs compatible electron-density and electrostatic-potential cube grids, density choice, isovalue, and signed color scale.",
-      handoff: "Generate ORCA orca_plot density + ESP cubes and render as ESP mapped onto density surface.",
+      handoff: `${fieldGuide.electron} ${fieldGuide.esp}`,
       caveat: "A dipole arrow, CHELPG charges, or atom colors are not a local electrostatic-potential surface."
     },
     {

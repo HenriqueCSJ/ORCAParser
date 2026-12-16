@@ -581,7 +581,7 @@ function NboReadinessPanel({ cards }: { cards: ReturnType<typeof buildNboReadine
           <p className="eyebrow">Visualization readiness</p>
           <h3>NBO orbital surfaces and archive handoff</h3>
         </div>
-        <span className="quiet-text">ORCA stores NBO orbitals in an NBO-specific orbital container; surface rendering needs that sidecar and an orca_plot-style workflow.</span>
+        <span className="quiet-text">NBO surfaces use the separate .nbo container and an external utility such as orca_plot.</span>
       </div>
       <div className="nbo-readiness-grid">
         {cards.map((card) => (
@@ -594,7 +594,7 @@ function NboReadinessPanel({ cards }: { cards: ReturnType<typeof buildNboReadine
       </div>
       <div className="nbo-recipe-box">
         <code>orca_plot jobname.nbo -i</code>
-        <span>Select the NBO orbital by printed index, generate cube/plt surfaces, then overlay donor/acceptor or lone-pair orbitals with the molecule view.</span>
+        <span>Select the printed NBO index externally. Import the resulting CUBE in Densities after checking the geometry and orbital identity.</span>
       </div>
     </section>
   );
