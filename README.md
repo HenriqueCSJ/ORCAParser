@@ -24,6 +24,7 @@ It is designed for real multistep ORCA outputs, not just ideal single-point jobs
 - EOM/STEOM-CCSD parsing with IP/EA active-root selection, EOM and STEOM root amplitudes, active/singles character, unrelaxed excited-state dipoles, spectra through the shared spectrum parser, and NTOs through the shared transition-orbital parser
 - Double-hybrid / MP2 optimization density tracking that keeps SCF, unrelaxed MP2, and relaxed MP2 population/NBO analyses separate for initial and final geometries
 - Excited-state geometry optimization support with target-root tracking, root-follow metadata, and cycle-by-cycle TDDFT/CIS state/spectrum trajectory diagnostics
+- Vibrational-frequency parsing with ORCA mode-count metadata, normal-mode displacement vectors, IR/Raman stick spectra, NEARIR overtone/combination bands when printed, and thermochemistry/free-energy metadata
 - Repeated NBO/NPA blocks are provenance-aware: optimization jobs select the final valid NBO block, record block/cycle/density/root metadata, and keep supplemental non-density NBO subsections when ORCA prints them only in another block
 - TDDFT/NTO handling that preserves ORCA root numbering while also exposing energy rank
 - Symmetry-aware parsing for UseSym jobs, with explicit no-symmetry normalization when ORCA defaults symmetry off
@@ -42,6 +43,7 @@ It is designed for real multistep ORCA outputs, not just ideal single-point jobs
 | Excited-state geometry optimization | Final converged geometry-dependent properties, target-state metadata, per-cycle history, and TDDFT/CIS optimization-step state tracking |
 | Ground-state geometry optimization | Per-cycle energies, convergence criteria, trust radii, RMSD, final geometry |
 | Double-hybrid / MP2 geometry optimization | Initial/final SCF density, unrelaxed MP2 density, relaxed MP2 density, MP2 density-formation metadata, density-specific population/NBO analyses, and density dipoles when printed |
+| Frequencies / IR / Raman | Harmonic frequencies, ORCA vibration cutoff/count metadata, normal-mode Cartesian displacements, IR sticks, Raman activities/depolarization, overtone/combination bands when printed, and thermochemistry/free-energy corrections |
 | Relaxed surface scan | Scan coordinates, mode, per-step energies, sidecar trajectories |
 | GOAT conformer search | Final ensemble table, populations, relative energies, thermochemistry, xyz references |
 | CASSCF / NEVPT2 | Macro-iteration convergence history, active occupations, CAS-SCF roots/configurations joined to SA-CASSCF/NEVPT2/QD-NEVPT2 state assignments, density/spin-density matrices, Loewdin active MOs, UV/CD spectra, QDPT eigenvectors, g tensors, and D tensors |
@@ -53,7 +55,7 @@ It is designed for real multistep ORCA outputs, not just ideal single-point jobs
 - Base JSON, CSV, and Markdown parsing uses the Python standard library
 - Optional: `numpy` for Kabsch-aligned RMSD during geometry optimization analysis
 - Optional: `numpy` and `h5py` for HDF5 export
-- Optional: `fastapi` and `uvicorn` for the ORCA Workbench local web app
+- Optional: `fastapi`, `uvicorn`, and `rdkit` for the ORCA Workbench local web app
 
 ## Installation
 
@@ -81,11 +83,77 @@ Editable development install with test dependencies:
 python -m pip install -e ".[test]"
 ```
 
+The `test` and `dev` extras include the Workbench backend and HTTP test client,
+so the Python test suite can collect both parser and Workbench tests.
+
 Editable install with the ORCA Workbench backend dependencies:
 
 ```bash
 python -m pip install -e ".[workbench]"
 ```
+
+Editable install with the optional `xyzrender` publication geometry renderer:
+
+```bash
+python -m pip install -e ".[workbench-xyzrender]"
+```
+
+### Development checks and distributable wheels
+
+Run `python -m pytest -q` from the repository root. Some regressions use local
+private `sample_outs` fixtures; keep those files out of version control. Tests
+that mark these fixtures optional report a skip when they are unavailable.
+
+From `orca_workbench/web`, install the locked frontend dependencies with
+`npm ci`, then run `npm run build`. The resulting `web/dist` files are included
+in a wheel built afterward from the repository root:
+
+```bash
+python -m pip wheel . --no-deps --wheel-dir dist
+```
+
+Build the frontend before packaging a Workbench wheel; a parser-only source
+checkout can still be installed without Node or built frontend assets.
+
+`npm run test:job-details` runs a focused browser regression with mocked API
+responses and a temporary local Vite server. It checks job-switching races,
+failed requests, and property selection during polling, without requiring ORCA
+sample files or a running backend. It uses installed Microsoft Edge by default;
+set `WORKBENCH_BROWSER_CHANNEL` to another installed Playwright browser channel
+when needed. The broader `npm run test:ui` requires the local backend and
+reference calculation files.
+
+`npm run test:scientist-ui` checks complete scientific-data access, local plot
+downloads, state/tensor selection, and responsive controls with synthetic data.
+`npm run test:casscf-model` checks state identities, correspondence, missing
+values, and convergence labels without a browser or private calculation files.
+
+Parser plugin filenames must be valid Python identifiers. Files with backup or
+sync suffixes such as `module-NotebookAW.py` are excluded from discovery, while
+two valid plugin modules declaring the same key still raise an error.
+
+For the recovered development history, architecture map, repairs, verification
+results, and remaining limits, see the
+[2026-09-16 reconciliation and development handoff](docs/RECONCILIATION_2026-09-16.md).
+
+For the scientist-first interface direction, common module contract, visual
+identity, and staged roadmap, see the
+[Workbench direction](docs/WORKBENCH_DIRECTION.md) and the
+[CASSCF workspace implementation brief](docs/CASSCF_WORKSPACE_BRIEF.md).
+The [redesign implementation record](docs/WORKBENCH_REDESIGN_IMPLEMENTATION.md)
+separates delivered behavior, verified workflows, and future development.
+
+The [Home screen and Compound workflow direction](docs/WORKBENCH_HOME_AND_COMPOUND.md)
+documents the new analysis entry points and current-session navigation, plus the
+source-backed proposal for a future ORCA input generator and visual workflow builder.
+
+Large outputs show [opening progress](docs/WORKBENCH_OPENING_PROGRESS.md), including
+processing stages, elapsed time and result loading, with recovery for interrupted
+connections and failed detail downloads.
+
+The current specialist-instrument refactor is recorded in
+[Implementation and verification](docs/SPECIALIST_INSTRUMENT_IMPLEMENTATION.md),
+with [all 26 modules reviewed](docs/MODULE_CAPABILITY_REVIEW.md).
 
 ## Privacy guardrails
 
@@ -154,7 +222,32 @@ orca_parser ccsdt.out --sections ccsdt --markdown --csv
 
 # EOM/STEOM-CCSD report
 orca_parser steom.out --sections steom --markdown --csv
+
+# Frequency, IR/Raman, normal modes, and thermochemistry
+orca_parser freq.out --sections vibrations --markdown --csv
 ```
+
+### Recursive batch safety
+
+- Completed jobs release their raw in-memory line buffers before the next file
+  is parsed. Compare mode retains a compact comparison snapshot plus the
+  already-rendered individual report, so memory does not grow with the total
+  size of the raw archive. JSON and CSV outputs remain full fidelity.
+- CLI and Workbench batches share output naming per destination directory.
+  With a flat `--outdir` or shared Workbench export folder, repeated basenames
+  use the shortest distinguishing parent-folder suffix. Separate destination
+  folders can retain the same basename. Same-parent `.out`/`.log` collisions
+  also use the input extension, with numeric suffixes as needed. Original names
+  are reserved, comparisons account for case, and generated stems are limited
+  to 200 characters. Unique basenames keep their legacy output names. This
+  protects a planned batch. CLI and Workbench exports also preserve existing
+  files: if any requested destination is occupied, the whole export family
+  uses the next free numbered stem (for example, `job__2.json` and
+  `job__2_csv/`). Comparison reports follow the same rule. Direct writer API
+  calls still use the exact destination supplied by their caller.
+- Per-atom charge comparisons tolerate different molecule sizes. Columns are
+  aligned by one-based output atom index, and unavailable entries are shown as
+  `—` with an explicit alignment note.
 
 ### ORCA Workbench local web UI
 
@@ -187,11 +280,18 @@ orca_workbench
 
 After a build, open `http://127.0.0.1:8765`.
 
+The server keeps a private copy of the frontend build it starts with so open
+pages can load analysis modules during a later rebuild. Restart the server to
+serve a new build. Use `orca_workbench --frontend-dir PATH` to start with a
+specific built frontend directory.
+
 ORCA Workbench is a parser-backed scientific workbench and data visualizer. It
 lets you open local ORCA `.out` / `.log` files or folders with native file
 dialogs, automatically parses the selected outputs, discovers the property
 blocks actually present, selects those parsed properties for viewing by default,
 and then builds the visible analysis panels from what was actually parsed.
+The visualization contract for each property family is maintained in
+[`orca_workbench/PROPERTY_VISUALIZATION_STANDARD.md`](orca_workbench/PROPERTY_VISUALIZATION_STANDARD.md).
 
 The interface is organized around detected scientific domains rather than a
 fixed list of generic parser tabs. For example, a TDDFT output exposes spectra,
@@ -207,12 +307,21 @@ normalization, Gaussian/Lorentzian broadening, FWHM, per-transition shifts,
 optional canonical/NTO transition annotations, comparison overlays, peak
 readouts, and SVG/PNG exports. Orbital data use frontier-level ladders with
 dense-label deconfliction and windows that can be narrowed to a single orbital.
-Geometry views show chemically meaningful structural summaries and bond-distance
-tables instead of arbitrary Cartesian projections. Population, density, and
-bond-order views use signed bars and provenance cards. Excited-state,
+Geometry views start from a molecule renderer and keep bond-distance/bond-order
+tables as secondary audit data, not as the structure visualization. Population,
+density, and bond-order views use molecule-linked maps and provenance cards
+before falling back to scalar summaries. Excited-state,
 multireference, and coupled-cluster states use energy ladders and method-aware
 state summaries. GOAT ensembles, relaxed scans, and optimization histories are
 drawn only when ordered conformer/cycle/scan data are present.
+Frequency outputs expose a dedicated Vibrations workspace for IR/Raman sticks,
+broadened envelopes, selected normal-mode animation, low-frequency diagnostics,
+Raman activity/intensity caveats, and thermochemistry context. Vibrational
+spectra are kept separate from electronic UV/visible spectra so IR/Raman plots
+can use cm^-1-first controls and ORCA's printed thermochemical assumptions.
+When `xyzrender` is installed, the geometry workspace also exposes an optional
+publication SVG renderer fed from parser coordinates, with independent toggles
+for bond-order rendering and intermolecular/NCI interaction detection.
 
 CASSCF and NEVPT2 outputs get their own active-space view instead of being
 flattened into generic tables. The workbench displays active-orbital occupation
@@ -244,9 +353,12 @@ cd orca_workbench/web
 npm run test:ui
 ```
 
-By default the test uses a bundled TDDFT sample and `http://127.0.0.1:8765/`.
-Set `WORKBENCH_URL` and `WORKBENCH_SAMPLE` to smoke-test another running server
-or another ORCA output.
+By default the test uses the private local fixture
+`sample_outs/Diox/TDDFT/RDB_vinyl_a_TDDFT_Diox.out` and `http://127.0.0.1:8765/`.
+The fixture is ignored by Git and is not bundled with the package. Supply that
+file locally or set `WORKBENCH_SAMPLE` to another appropriate ORCA output;
+set `WORKBENCH_URL` to use another running server. For the independent mocked
+job-selection regression, use `npm run test:job-details`.
 
 The older standard-library Tk prototype remains available as a fallback:
 
@@ -444,13 +556,15 @@ These are always included.
 | `metadata` | ORCA version, job name, method, basis, charge, multiplicity, job metadata, symmetry metadata |
 | `geometry` | Cartesian coordinates, internal coordinates, symmetry-perfected geometry when printed |
 | `basis_set` | Basis groups, atom mappings, shell count |
-| `scf` | Final single-point energy, components, convergence, DFT data, spin expectation |
+| `scf` | Final single-point energy, components, convergence diagnostics and tolerances, DIIS/SOSCF iteration histories, DFT data, spin expectation |
 
 ### Optional sections
 
 | Module | Data |
 | --- | --- |
 | `orbital_energies` | HOMO/LUMO, orbital energies, irrep labels, occupied orbitals per irrep |
+| `molecular_orbitals` | All printed real MO coefficient matrices, source blocks, spin channels, AO identities, occupations and printed precision |
+| `basis_definitions` | Full orbital-basis primitives, contractions, shell definitions, atom mappings and same-job geometry |
 | `qro` | Quasi-restricted orbitals for UHF calculations |
 | `solvation` | CPCM/SMD, ALPB, COSMO-RS, and `%cpcm` / `%cosmors` metadata |
 | `tddft` | Excited states, spectra, CI contributions, NTOs, energy-rank metadata, excited-state optimization metadata, and TDDFT/CIS optimization-step trajectory diagnostics |
@@ -467,6 +581,7 @@ These are always included.
 | `mbis` | Charges, populations, valence-shell data |
 | `chelpg` | Electrostatic potential charges |
 | `dipole` | Cartesian dipole components, total magnitude, rotational constants |
+| `vibrations` | Harmonic frequencies, ORCA vibration-count metadata, normal-mode displacements, IR/Raman stick spectra, overtone/combination bands when printed, and thermochemistry/free-energy corrections |
 | `nbo` | NAO, NPA, Wiberg indices, Lewis structure, E(2), NLMO; repeated optimization blocks are selected by final-block provenance and NPA CSV/Markdown includes block/density/root metadata |
 | `epr` | ZFS, g-tensor, hyperfine coupling, EFG, quadrupole |
 | `geom_opt` | Per-cycle energies, convergence criteria, trust radii, RMSD, optimization settings |
@@ -478,7 +593,7 @@ These are always included.
 | `all` | Everything |
 | `charges` | `mulliken`, `loewdin`, `hirshfeld`, `mbis`, `chelpg` |
 | `population` | `mulliken`, `loewdin`, `mayer` |
-| `mos` | `orbital_energies`, `qro` |
+| `mos` | `orbital_energies`, `qro`, `molecular_orbitals`, `basis_definitions` |
 | `bonds` | `mayer`, `loewdin` |
 | `nbo` | `nbo` |
 | `dipole` | `dipole` |
@@ -492,6 +607,7 @@ These are always included.
 | `nevpt2` | `casscf`, `mulliken`, `loewdin`, `mayer`, `hirshfeld`, `mbis`, `chelpg`, `nbo` |
 | `geometry` | `geometry`, `basis_set` |
 | `epr` | `epr` |
+| `freq`, `vibrations` | `vibrations` |
 | `goat` | `goat` |
 | `opt` | `geom_opt`, `density_analysis` |
 | `scan` | `surface_scan` |
@@ -552,7 +668,9 @@ The codebase now has normalized parse-time views that downstream tooling should 
 - `data["job_snapshot"]`
   Canonical job identity, family classification, display labels, symmetry summary, DeltaSCF metadata, excited-state metadata
 - `data["final_snapshot"]`
-  Authoritative final-step geometry-dependent properties such as final geometry, frontier orbitals, dipole, charges, and bond orders
+  Normalized geometry-dependent properties such as geometry, frontier orbitals,
+  dipole, charges, and bond orders. Optimization/scan selection is labeled as
+  the last reported step; inspect convergence status separately.
 - `data["job_series"]`
   Authoritative stepwise histories for GOAT, geometry optimization, relaxed scans, and excited-state optimization cycles
 
@@ -629,10 +747,42 @@ modules through `self.context["plugin_options"]` and carried into parsed data
 as `data["plugin_options"]`, so future family/render hooks can use the same
 declarative option channel.
 
+Sections can also declare lexical markers through
+`ParserSectionPlugin(..., source_markers=(...))`. Import `SourceMarker` from
+`orca_parser.source_index`. A string pattern matches an entire stripped line;
+`ignore_case=True` uses lowercase equality. A compiled regular expression
+searches the original line and preserves its captured text. Namespace marker
+keys by plugin, for example `my_plugin:cycle`. Conflicting definitions for the
+same key are rejected; identical declarations share their events.
+
+Workbench result reuse is opt-in. Parser sections and calculation families can
+declare `cache_version="1"` when their interpretation is deterministic and all
+external input dependencies are tracked. Unversioned extensions continue to
+parse normally with reuse disabled. See
+[the live result cache contract](docs/WORKBENCH_RESULT_CACHE.md) for input
+ownership, versioning, concurrent requests and lifetime requirements.
+
+Eligible multi-file Workbench batches use bounded processes through the same
+parser service. Single/small/unsupported plans keep serial processing. See
+[parallel parsing](docs/WORKBENCH_PARALLEL_PARSING.md) for plugin compatibility,
+memory admission, launch settings and measured limits.
+
+The parser freezes the active declarations and builds one `SourceIndex` per
+parse. `BaseModule` receives it as `self.source_index`; standalone module
+callers can use `self.source_index_for(lines, markers)` to build an isolated
+index. `events(key)`, `first(key)`, `at_or_before(key, line)` and
+`count_through(key, line)` use zero-based, inclusive source positions. Check
+`applies_to(lines)` and `supports(markers)` before reusing an index with another
+buffer. Slices have independent coordinates. Source lines are read-only and
+must never be edited in place. Keep indexes out of the exported context/data.
+Indexes locate printed evidence; method, root, spin and stage interpretation
+remain the responsibility of the owning plugin.
+
 If the new data is authoritative final-step or stepwise history data, wire it
 into the normalized parse-time layers instead of teaching each writer how to
 guess it from raw payloads:
-- `final_snapshot` for final converged properties
+- `final_snapshot` for selected geometry-dependent properties, with an explicit
+  selection label; the snapshot does not independently establish convergence
 - `job_series` for stepwise histories
 - `job_snapshot` for normalized job identity / classification
 
@@ -644,11 +794,30 @@ guess it from raw payloads:
 - DeltaSCF jobs are labeled explicitly instead of being treated as ordinary single points
 - `%tddft` / `%cis` geometry optimizations are labeled as excited-state optimizations
 - Excited-state optimizations export target-state metadata, root-follow history, and cycle-by-cycle state/spectrum trajectory tables when available
-- Geometry-dependent properties for multistep jobs come from the final converged block, not the first printed block
+- Geometry-dependent properties for multistep jobs use the selected latest
+  reported blocks and available provenance; inspect convergence metadata before
+  treating those properties as converged results
 - UseSym jobs report point-group and irrep-group information separately when ORCA prints both
 - If neither `UseSym` nor an explicit `%sym` request enables symmetry, the normalized input intent is treated as symmetry-off to match ORCA's default behavior
 - GOAT jobs are exported as GOAT calculations, not ordinary single points or optimizations
 - Relaxed surface scans are treated as scan jobs, not ordinary geometry optimizations
+
+## Direct binary and companion files
+
+The [binary reader plugin](docs/BINARY_READER.md) is available through
+`from orca_parser import open_reader` and `open_reader("binary")`.
+Install with `pip install -e ".[binary]"` or the Workbench extra. Use
+`python -m orca_parser.binary files run.gbw run.cis` for JSONL summaries.
+Workbench tries this reader first for saved orbitals and densities. Use
+**Raw → Binary companion files** for on-demand inspection and JSON export.
+
+## Printed wavefunctions for internal visualization
+
+`orca_parser calculation.out --sections mos` retains full printed MO coefficients and orbital-basis definitions when `PrintMOs` and `PrintBasis` are present. The parser preserves RHF/RKS, UHF/UKS and ROHF/ROKS layouts and reports incomplete or ambiguous data.
+
+The Workbench now generates orbital amplitudes, SCF electron density and supported spin density internally from these records: open **Densities → Generate from output**, select the source block, property and grid, then **Generate field**. No CUBE input or ORCA installation is required for supported printed wavefunctions. CUBE remains an import/export format. Install the numerical dependencies with `pip install -e ".[workbench]"`, or use `.[fields]` for the standalone numerical package.
+
+This is a working candidate with explicit printed-precision and spin-validation limits. See [internal field generation](docs/INTERNAL_FIELDS.md), [the printed-wavefunction contract](docs/PRINTED_WAVEFUNCTION_CONTRACT.md) and [the density viewer](docs/DENSITY_VIEWER.md).
 
 ## License
 

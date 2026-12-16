@@ -3,6 +3,32 @@ from __future__ import annotations
 from pathlib import Path
 
 from orca_parser import ORCAParser
+from orca_parser.modules.tddft import TDDFTModule
+
+
+def test_later_cycle_settings_before_its_energy_header_cannot_leak_back():
+    blocks = TDDFTModule({})._parse_total_energy_blocks([
+        "GEOMETRY OPTIMIZATION CYCLE 1",
+        "CIS/TD-DFT TOTAL ENERGY",
+        "E(SCF) = -1.0 Eh",
+        "DE(CIS) = 0.1 Eh (Root 3)",
+        "E(tot) = -0.9 Eh",
+        "IROOT 3",
+        "Input electron density ... first.iroot3",
+        "GEOMETRY OPTIMIZATION CYCLE 2",
+        "State of interest ... 2",
+        "IROOT 2",
+        "Input electron density ... second.iroot2",
+        "CIS/TD-DFT TOTAL ENERGY",
+        "E(SCF) = -1.01 Eh",
+        "DE(CIS) = 0.09 Eh (Root 2)",
+        "E(tot) = -0.92 Eh",
+    ])
+    assert blocks[0]["root"] == blocks[0]["current_iroot"] == 3
+    assert blocks[0]["total_energy_Eh"] == -0.9
+    assert blocks[0]["input_electron_density"] == "first.iroot3"
+    assert "state_of_interest" not in blocks[0]
+    assert blocks[1]["root"] == 2
 
 
 def _write_followiroot_fixture(path: Path) -> None:

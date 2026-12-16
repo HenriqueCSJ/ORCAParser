@@ -338,19 +338,72 @@ def _parse_nbo_descriptor(desc: str) -> Dict[str, Any]:
     return parsed
 
 
-def _parse_matrix(lines: List[str], start: int, n_atoms: int) -> Optional[List[List[float]]]:
-    """Parse a symmetric n_atoms × n_atoms matrix (e.g. Wiberg, Mayer)."""
-    matrix = []
-    for ln in lines[start:]:
-        m = re.match(r"\s+\d+\.\s+\w+", ln)
-        if m:
-            vals = re.findall(r"[-\d.]+", ln)
-            # First two tokens are index and label (skip), rest are values
-            row = [float(v) for v in vals[1:]]  # skip the index
-            matrix.append(row)
-        elif matrix and ln.strip() == "":
+def _parse_atom_matrix_blocks(lines: List[str], start: int) -> tuple[List[Dict[str, Any]], int]:
+    """Join NBO's printed column blocks without supplying unprinted values.
+
+    Row atom IDs remain one-based NBO IDs; values[column - 1] refers to the
+    printed NBO column. Missing/overflow cells are None, distinct from a printed
+    zero. Blank lines separate column blocks, not necessarily whole matrices.
+    Return the first following section line so callers can read totals safely.
+    """
+    rows: Dict[int, Dict[str, Any]] = {}
+    columns: List[int] = []
+    width = 0
+    end = len(lines)
+    number = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?\Z")
+
+    for index in range(start, len(lines)):
+        line = lines[index]
+        header = re.fullmatch(r"\s*Atom\s+((?:\d+\s*)+)", line)
+        if header:
+            columns = [int(value) for value in header.group(1).split()]
+            if not columns or min(columns) < 1:
+                end = index
+                break
+            width = max(width, max(columns))
+            continue
+        if not line.strip() or re.fullmatch(r"[\s=-]+", line):
+            continue
+
+        match = re.fullmatch(r"\s*(\d+)\.\s*([A-Za-z]+)\s+(.+?)\s*", line)
+        if not match:
+            end = index
             break
-    return matrix if matrix else None
+        atom = int(match.group(1))
+        tokens = match.group(3).split()
+        if atom < 1 or any(not number.fullmatch(token) and not re.fullmatch(r"\*+", token) for token in tokens):
+            end = index
+            break
+        # Keep compatibility with callers starting directly on the first row.
+        if not columns:
+            columns = list(range(1, len(tokens) + 1))
+            width = max(width, len(tokens))
+        if len(tokens) > len(columns):
+            end = index
+            break
+
+        entry = rows.setdefault(atom, {"atom": atom, "symbol": match.group(2), "values": []})
+        _annotate_atom_index(entry, "atom", "atom")
+        values = entry["values"]
+        values.extend([None] * (width - len(values)))
+        for column, token in zip(columns, tokens):
+            value = float(token.replace("D", "E").replace("d", "e")) if number.fullmatch(token) else None
+            old_value = values[column - 1]
+            if old_value is not None and value is not None and old_value != value:
+                conflicts = entry.setdefault("value_conflicts", [])
+                conflict = next((item for item in conflicts if item["column_nbo_index"] == column), None)
+                if conflict is None:
+                    conflict = {"column_nbo_index": column, "column_orca_index": column - 1, "values": [old_value]}
+                    conflicts.append(conflict)
+                if value not in conflict["values"]:
+                    conflict["values"].append(value)
+            elif old_value is None:
+                values[column - 1] = value
+
+    result = [rows[atom] for atom in sorted(rows)]
+    for entry in result:
+        entry["values"].extend([None] * (width - len(entry["values"])))
+    return result, end
 
 
 def _parse_npa_summary(lines: List[str], start: int, is_uhf: bool) -> Optional[Dict]:
@@ -456,49 +509,25 @@ def _parse_nao_occupancies_v2(lines: List[str], start: int) -> List[Dict]:
     return naos
 
 
+def _parse_atom_matrix_totals(lines: List[str], start: int, key: str) -> List[Dict[str, Any]]:
+    rows, _ = _parse_atom_matrix_blocks(lines, start)
+    return [
+        {**{name: value for name, value in row.items() if name != "values"}, key: row["values"][0]}
+        for row in rows
+        if row["values"]
+    ]
+
+
 def _parse_wiberg(lines: List[str], start: int) -> Optional[Dict]:
-    """Parse Wiberg bond index matrix."""
+    """Parse all Wiberg column blocks and the following per-atom totals."""
     data = {}
-    # Header row with atom labels
-    header = None
-    for i, ln in enumerate(lines[start: start + 5]):
-        m = re.match(r"\s+Atom\s+([\d\s]+)", ln)
-        if m:
-            header_idx = start + i
-            break
-    else:
-        header_idx = start
-
-    matrix = []
-    totals = []
-    in_matrix = False
-    in_totals = False
-
-    for ln in lines[header_idx:]:
-        if "Atom" in ln and "------" not in ln and not in_matrix:
-            in_matrix = True
-            continue
-        if in_matrix:
-            m = re.match(r"\s+(\d+)\.\s+(\w+)((?:\s+[\d.]+)+)", ln)
-            if m:
-                vals = [float(v) for v in m.group(3).split()]
-                matrix.append({"atom": int(m.group(1)), "symbol": m.group(2), "values": vals})
-            elif "Totals" in ln:
-                in_matrix = False
-                in_totals = True
-            elif ln.strip() == "" and matrix:
-                break
-        if in_totals:
-            m = re.match(r"\s+(\d+)\.\s+(\w+)((?:\s+[\d.]+)+)", ln)
-            if m:
-                totals.append({"atom": int(m.group(1)), "symbol": m.group(2), "total": float(m.group(3).split()[0])})
-            elif ln.strip() == "" and totals:
-                break
-
+    matrix, end = _parse_atom_matrix_blocks(lines, start)
     if matrix:
         data["matrix"] = matrix
-    if totals:
-        data["totals_by_atom"] = totals
+    if end < len(lines) and "Wiberg bond index, Totals by atom:" in lines[end]:
+        totals = _parse_atom_matrix_totals(lines, end + 1, "total")
+        if totals:
+            data["totals_by_atom"] = totals
     return data if data else None
 
 
@@ -760,49 +789,33 @@ def _parse_nlmo_hybridization(lines: List[str], start: int) -> List[Dict]:
 
 
 def _parse_nlmo_bond_orders(lines: List[str], start: int) -> Dict:
-    """Parse NLMO bond order data."""
-    data = {}
-    matrix = []
-    totals = []
-    in_matrix = False
-    in_totals = False
-
-    for ln in lines[start:]:
-        if "Atom-Atom Net Linear" in ln:
-            in_matrix = True
-            continue
-        if "Linear NLMO/NPA Bond Orders, Totals" in ln:
-            in_matrix = False
-            in_totals = True
-            continue
-        if in_matrix:
-            m = re.match(r"\s+(\d+)\.\s+(\w+)((?:\s+[\d.]+)+)", ln)
-            if m:
-                matrix.append({
-                    "atom": int(m.group(1)),
-                    "symbol": m.group(2),
-                    "values": [float(v) for v in m.group(3).split()],
-                })
-            elif ln.strip() == "" and matrix:
-                in_matrix = False
-        if in_totals:
-            m = re.match(r"\s+(\d+)\.\s+(\w+)\s+([\d.]+)", ln)
-            if m:
-                totals.append({
-                    "atom": int(m.group(1)),
-                    "symbol": m.group(2),
-                    "total_bond_order": float(m.group(3)),
-                })
-            elif ln.strip() == "" and totals:
-                break
-
-        if "NBO/NLMO STERIC" in ln or "Individual LMO" in ln:
+    """Read the NLMO matrix following the individual-LMO contribution table."""
+    seen_hybridization = False
+    for index in range(start, len(lines)):
+        line = lines[index]
+        if "Atom-Atom Net Linear" in line:
             break
+        if "Hybridization/Polarization Analysis of NLMOs" in line:
+            if seen_hybridization:
+                return {}
+            seen_hybridization = True
+        if "NBO/NLMO STERIC" in line or (index > start and (
+            "NBO 7." in line
+            or "NATURAL LOCALIZED MOLECULAR ORBITAL (NLMO) ANALYSIS" in line
+            or re.search(r"\b(?:alpha|beta) spin orbitals\b", line, re.I)
+        )):
+            return {}
+    else:
+        return {}
 
+    data = {}
+    matrix, end = _parse_atom_matrix_blocks(lines, index + 1)
     if matrix:
         data["nlmo_bond_order_matrix"] = matrix
-    if totals:
-        data["nlmo_bond_order_totals"] = totals
+    if end < len(lines) and "Linear NLMO/NPA Bond Orders, Totals" in lines[end]:
+        totals = _parse_atom_matrix_totals(lines, end + 1, "total_bond_order")
+        if totals:
+            data["nlmo_bond_order_totals"] = totals
     return data
 
 
@@ -844,10 +857,10 @@ def _parse_cmo_analysis(lines: List[str], start: int) -> List[Dict]:
                 current["nbo_contributions"].append(contribution)
 
         if "Molecular Orbital Atom-Atom Bonding" in ln or "SECOND ORDER PERTURBATION" in ln:
-            if current:
-                cmos.append(current)
             break
 
+    if current:
+        cmos.append(current)
     return cmos
 
 
@@ -1001,7 +1014,7 @@ class NBOModule(BaseModule):
         # Mayer-Mulliken bond orders from NBO section (overall density matrix)
         idx_mm = self.find_line(lines, "Mayer-Mulliken bond order matrix:", nbo_start)
         if idx_mm != -1:
-            data["nbo_mayer_mulliken_bond_orders"] = self._parse_bond_matrix(lines, idx_mm + 3)
+            data["nbo_mayer_mulliken_bond_orders"] = self._parse_bond_matrix(lines, idx_mm + 1)
 
         idx_mv = self.find_line(lines, "Mayer-Mulliken atomic valencies:", nbo_start)
         if idx_mv != -1:
@@ -1032,11 +1045,11 @@ class NBOModule(BaseModule):
             # Overall Wiberg (based on overall density)
             idx_wib = self.find_line(lines, "Wiberg bond index matrix in the NAO basis:", nbo_start)
             if idx_wib != -1:
-                data["overall_wiberg_bond_indices"] = _parse_wiberg(lines, idx_wib + 3)
+                data["overall_wiberg_bond_indices"] = _parse_wiberg(lines, idx_wib + 1)
 
             idx_nbi = self.find_line(lines, "NBI: Natural Binding Index", nbo_start)
             if idx_nbi != -1:
-                data["overall_nbi"] = self._parse_bond_matrix(lines, idx_nbi + 4)
+                data["overall_nbi"] = self._parse_bond_matrix(lines, idx_nbi + 1)
 
             # Alpha spin NBO analysis
             idx_alpha = self.find_line(lines, "Alpha spin orbitals", nbo_start)
@@ -1167,12 +1180,12 @@ class NBOModule(BaseModule):
         # Wiberg
         idx_wib = self.find_line(lines, "Wiberg bond index matrix in the NAO basis:", nbo_start)
         if idx_wib != -1:
-            data["wiberg_bond_indices"] = _parse_wiberg(lines, idx_wib + 3)
+            data["wiberg_bond_indices"] = _parse_wiberg(lines, idx_wib + 1)
 
         # NBI
         idx_nbi = self.find_line(lines, "NBI: Natural Binding Index", nbo_start)
         if idx_nbi != -1:
-            data["natural_binding_index"] = self._parse_bond_matrix(lines, idx_nbi + 4)
+            data["natural_binding_index"] = self._parse_bond_matrix(lines, idx_nbi + 1)
 
         # NBO Lewis structure
         idx_nbo = self.find_line(lines, "NATURAL BOND ORBITAL ANALYSIS:", nbo_start)
@@ -1315,12 +1328,12 @@ class NBOModule(BaseModule):
             if all_wib:
                 idx_wib = all_wib[-1]
         if idx_wib != -1:
-            data["wiberg_bond_indices"] = _parse_wiberg(lines, idx_wib + 3)
+            data["wiberg_bond_indices"] = _parse_wiberg(lines, idx_wib + 1)
 
         # NBI for this spin
         idx_nbi = self.find_line(lines, "NBI: Natural Binding Index", start)
         if idx_nbi != -1:
-            data["natural_binding_index"] = self._parse_bond_matrix(lines, idx_nbi + 4)
+            data["natural_binding_index"] = self._parse_bond_matrix(lines, idx_nbi + 1)
 
         # NBO Lewis for this spin
         nbo_key = f"NATURAL BOND ORBITAL ANALYSIS, {spin} spin orbitals:"
@@ -1341,13 +1354,21 @@ class NBOModule(BaseModule):
         if idx_nho != -1:
             data["nho_directionality"] = _parse_nho_directionality(lines, idx_nho + 6)
 
-        # CMO
-        idx_cmo = self.find_line(lines, "CMO: NBO Analysis of Canonical Molecular Orbitals", start)
+        # CMO: never borrow the opposite spin's projection when this channel
+        # did not print one. Keep the existing source indices for all searches.
+        opposite_spin = "beta" if spin == "alpha" else "alpha"
+        cmo_end = next(
+            (index for index in range(start + 1, len(lines))
+             if re.search(rf"\b{opposite_spin}\s+spin\s+orbitals\b", lines[index], re.IGNORECASE)),
+            len(lines),
+        )
+        cmo_lines = lines[:cmo_end]
+        idx_cmo = self.find_line(cmo_lines, "CMO: NBO Analysis of Canonical Molecular Orbitals", start)
         if idx_cmo != -1:
-            data["cmo_analysis"] = _parse_cmo_analysis(lines, idx_cmo + 2)
-            idx_char = self.find_line(lines, "Molecular Orbital Atom-Atom Bonding Character", idx_cmo)
+            data["cmo_analysis"] = _parse_cmo_analysis(cmo_lines, idx_cmo + 2)
+            idx_char = self.find_line(cmo_lines, "Molecular Orbital Atom-Atom Bonding Character", idx_cmo)
             if idx_char != -1:
-                data["cmo_bonding_character"] = _parse_cmo_bonding_character(lines, idx_char + 3)
+                data["cmo_bonding_character"] = _parse_cmo_bonding_character(cmo_lines, idx_char + 3)
 
         # E2 perturbation
         idx_e2 = self.find_line(lines, "SECOND ORDER PERTURBATION THEORY ANALYSIS", start)
@@ -1437,20 +1458,8 @@ class NBOModule(BaseModule):
         return pops
 
     def _parse_bond_matrix(self, lines, start):
-        """Generic bond order/NBI matrix parser."""
-        matrix = []
-        for ln in lines[start:]:
-            m = re.match(r"\s+(\d+)\.\s+(\w+)((?:\s+[\d.]+)+)", ln)
-            if m:
-                entry = {
-                    "atom": int(m.group(1)),
-                    "symbol": m.group(2),
-                    "values": [float(v) for v in m.group(3).split()],
-                }
-                _annotate_atom_index(entry, "atom", "atom")
-                matrix.append(entry)
-            elif matrix and ln.strip() == "":
-                break
+        """Parse every printed column block in a bond-order/NBI matrix."""
+        matrix, _ = _parse_atom_matrix_blocks(lines, start)
         return matrix
 
     def _parse_atom_valencies(self, lines, start):
@@ -1589,7 +1598,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("nbo", NBOModule),
+        ParserSectionPlugin("nbo", NBOModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="nbo", section_keys=("nbo",)),

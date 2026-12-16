@@ -67,6 +67,10 @@ _DIPOLE_ROW_RE = re.compile(
     re.I,
 )
 _OCCUPATION_RE = re.compile(rf"N\[\s*(?P<index>\d+)\s*\]\s*=\s*(?P<occupation>{_FLOAT})")
+_EOM_STEOM_CALCULATION_RE = re.compile(
+    r"\b(?:RHF|UHF|ROHF)?\s*(?:EOM(?:-DLPNO)?-CCSD|STEOM-CCSD)\s+CALCULATION\b",
+    re.I,
+)
 
 
 class CoupledClusterModule(BaseModule):
@@ -213,10 +217,15 @@ def _looks_like_eom_steom_output(lines: Sequence[str], context: Dict[str, Any]) 
     }
     if any("STEOM" in token or "EOM" in token for token in tokens):
         return True
-    return any(
-        re.search(r"\b[RU]?HF\s+(?:EOM-DLPNO-CCSD|STEOM-CCSD)\s+CALCULATION\b", line, re.I)
-        for line in lines
-    )
+    return any(_is_eom_steom_calculation_header(line) for line in lines)
+
+
+def _is_eom_steom_calculation_header(line: str) -> bool:
+    # Both header forms require -CCSD. Preserve the regex's Unicode case
+    # matching for non-ASCII lines and its boundary checks for all candidates.
+    if line.isascii() and "-CCSD" not in line.upper():
+        return False
+    return bool(_EOM_STEOM_CALCULATION_RE.search(line))
 
 
 def _parse_mdci_input(context: Dict[str, Any]) -> Dict[str, Any]:
@@ -524,7 +533,7 @@ def _parse_cis_seed_results(lines: Sequence[str]) -> Dict[str, Any]:
         if current is not None and (
             "UNRELAXED EXCITED STATE DIPOLE MOMENTS" in upper
             or "STATE AVERAGED NATURAL ORBITALS" in upper
-            or "RHF EOM-DLPNO-CCSD" in upper
+            or _is_eom_steom_calculation_header(line)
         ):
             break
         root_match = _IROOT_RE.match(line)
@@ -561,8 +570,7 @@ def _parse_eom_steom_calculation_blocks(lines: Sequence[str]) -> List[Dict[str, 
     starts = [
         idx
         for idx, line in enumerate(lines)
-        if "RHF EOM-DLPNO-CCSD CALCULATION" in line.upper()
-        or "RHF STEOM-CCSD CALCULATION" in line.upper()
+        if _is_eom_steom_calculation_header(line)
     ]
     blocks: List[Dict[str, Any]] = []
     for block_index, start in enumerate(starts):
@@ -1025,7 +1033,17 @@ def _build_eom_steom_summary(data: Dict[str, Any]) -> Dict[str, Any]:
         summary["steom_root_count"] = len(roots)
         summary["lowest_steom_root_eV"] = min(root.get("energy_eV", float("inf")) for root in roots)
     if data.get("eom_blocks"):
-        summary["eom_block_count"] = len(data["eom_blocks"])
+        eom_blocks = data["eom_blocks"]
+        summary["eom_block_count"] = len(eom_blocks)
+        eom_roots = [
+            root
+            for block in eom_blocks
+            for root in (block.get("roots") or [])
+            if root.get("energy_eV") is not None
+        ]
+        if eom_roots:
+            summary["eom_root_count"] = len(eom_roots)
+            summary["lowest_eom_root_eV"] = min(root.get("energy_eV", float("inf")) for root in eom_roots)
     spectra = data.get("spectra") or {}
     if spectra.get("table_count"):
         summary["spectrum_table_count"] = spectra["table_count"]
@@ -1497,8 +1515,8 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("coupled_cluster", CoupledClusterModule),
-        ParserSectionPlugin("eom_steom", EOMSTEOMModule),
+        ParserSectionPlugin("coupled_cluster", CoupledClusterModule, cache_version="1"),
+        ParserSectionPlugin("eom_steom", EOMSTEOMModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(
@@ -1532,6 +1550,7 @@ PLUGIN_BUNDLE = PluginBundle(
     ),
     calculation_families=(
         CalculationFamilyPlugin(
+            cache_version="1",
             family="eom_steom",
             default_calculation_label="EOM / STEOM-CCSD",
             matcher=_matches_eom_steom,
@@ -1539,6 +1558,7 @@ PLUGIN_BUNDLE = PluginBundle(
             comparison_order=42,
         ),
         CalculationFamilyPlugin(
+            cache_version="1",
             family="coupled_cluster",
             default_calculation_label="Coupled Cluster",
             matcher=_matches_coupled_cluster,

@@ -584,14 +584,30 @@ def test_surface_scan_is_parsed_without_fake_geom_opt(
     assert first_step["coordinate_values"][0] == pytest.approx(-180.0)
     assert first_step["actual_energy_Eh"] == pytest.approx(-467.64138313)
     assert first_step["optimized_xyz_file"] == "F3CNO.001.xyz"
+    assert first_step["structure_frame"] == 1
     assert last_step["coordinate_values"][0] == pytest.approx(360.0)
     assert last_step["actual_energy_Eh"] == pytest.approx(-467.64286504)
+    assert last_step["structure_frame"] == 37
 
     sidecars = scan["sidecar_files"]
     assert sidecars["actual_surface_dat"].endswith("F3CNO.relaxscanact.dat")
     assert sidecars["scf_surface_dat"].endswith("F3CNO.relaxscanscf.dat")
     assert sidecars["allxyz"].endswith("F3CNO.allxyz")
     assert sidecars["allxyz_frame_count"] == 37
+
+    frames = scan["structure_frames"]
+    assert scan["structure_frame_count"] == 37
+    assert scan["structure_frames_truncated"] is False
+    assert len(frames) == 37
+    assert frames[0]["step"] == 1
+    assert frames[0]["energy_Eh"] == pytest.approx(-467.641383129952)
+    assert frames[0]["atom_count"] == 6
+    assert frames[0]["atoms"][0] == {
+        "element": "C",
+        "x_ang": pytest.approx(-0.396656),
+        "y_ang": pytest.approx(0.678921),
+        "z_ang": pytest.approx(0.032633),
+    }
 
 
 def test_surface_scan_markdown_and_comparison_render(

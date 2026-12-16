@@ -685,7 +685,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("epr", EPRModule),
+        ParserSectionPlugin("epr", EPRModule, cache_version="1"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="epr", section_keys=("epr",)),

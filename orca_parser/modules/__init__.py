@@ -15,6 +15,7 @@ from .geom_opt import GeomOptModule
 from .goat import GOATModule
 from .surface_scan import SurfaceScanModule
 from .casscf import CASSCFModule
+from .vibrations import VibrationsModule
 
 __all__ = [
     "MetadataModule", "GeometryModule", "BasisSetModule",
@@ -32,4 +33,5 @@ __all__ = [
     "GOATModule",
     "SurfaceScanModule",
     "CASSCFModule",
+    "VibrationsModule",
 ]

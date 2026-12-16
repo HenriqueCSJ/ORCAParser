@@ -7,18 +7,29 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test:ui": "node tests/workbench-ui-smoke.cjs"
+    "test:ui": "node tests/workbench-ui-smoke.cjs",
+    "test:job-details": "node tests/workbench-job-details.cjs",
+    "test:plugin-interface": "node tests/workbench-plugin-interface.cjs",
+    "test:scientist-ui": "node tests/workbench-scientist-workflow.cjs",
+    "test:casscf-model": "node tests/workbench-casscf-model.cjs",
+    "test:instruments": "node tests/workbench-instruments.cjs",
+    "test:instrument-models": "node tests/workbench-instruments.cjs models",
+    "test:instrument-ui": "node tests/workbench-instruments.cjs ui",
+    "test:volumes": "node tests/workbench-volume-slice-model.cjs && node tests/workbench-volume-ui.cjs"
   },
   "dependencies": {
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
-    "vite": "^7.2.7",
-    "typescript": "^5.9.3",
+    "lucide-react": "1.47.0",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
-    "@types/react": "^19.2.7",
-    "@types/react-dom": "^19.2.3"
+    "three": "^0.186.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.7"
   },
   "devDependencies": {
+    "@types/three": "^0.186.0",
     "playwright": "^1.60.0"
   }
 }

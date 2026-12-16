@@ -16,12 +16,15 @@ the existing output writers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+import copy
 import json
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable
 
 from orca_parser import ORCAParser
+from orca_parser.output_paths import build_output_stems, reserve_output_stem
 from orca_parser.final_snapshot import (
     get_final_dipole,
     get_final_orbital_energies,
@@ -41,12 +44,17 @@ from orca_parser.parser import is_auxiliary_orca_file
 from orca_parser.parser_section_registry import (
     get_parser_section_alias_map,
     get_registered_parser_section_plugins,
+    iter_active_parser_section_plugins,
+    resolve_requested_parser_sections,
+    get_parser_registry_revision,
 )
+from orca_parser.job_family_registry import get_registered_calculation_family_plugins, get_family_registry_revision
 from orca_parser.plugin_discovery import (
     bootstrap_plugin_bundles,
     get_registered_plugin_options,
 )
 from orca_parser.render_options import RENDER_OPTION_UNSET
+from .result_cache import CanonicalCalculation, ResultCache, cache_context
 
 
 ORCA_OUTPUT_EXTENSIONS = {".out", ".log"}
@@ -89,6 +97,14 @@ class ExportOptions:
     h5_level: int = 4
     detail_scope: str = "auto"
     goat_max_relative_energy_kcal_mol: Any = RENDER_OPTION_UNSET
+    output_stem: str | None = None
+
+
+def batch_export_options(paths: list[Path], options: ExportOptions) -> list[ExportOptions]:
+    """Assign the shared parser output naming policy to a whole batch."""
+
+    stems = build_output_stems(paths, flat_outdir=options.output_dir is not None)
+    return [replace(options, output_stem=stem) for stem in stems]
 
 
 @dataclass
@@ -165,6 +181,9 @@ class WorkbenchResult:
     output_paths: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     error: str = ""
+    provenance_text: str | None = None
+    # The job owns this immutable calculation; exports/warnings remain per job.
+    canonical_calculation: CanonicalCalculation | None = field(default=None, repr=False, compare=False)
 
 
 def discover_orca_outputs(paths: Iterable[str | Path]) -> list[Path]:
@@ -276,21 +295,117 @@ def available_plugin_options():
     return get_registered_plugin_options()
 
 
+@dataclass(frozen=True)
+class PreparedParseRequest:
+    parser_type: Any
+    requested: Any
+    plugins: tuple
+    families: tuple
+    registry_revision: tuple
+    context: Any
+
+    def same_configuration(self, other):
+        # Only the source path varies across jobs in a frozen batch. Identity
+        # wrappers and typed options avoid deep comparisons of scientific data.
+        if self.context is None or other.context is None:
+            return False
+        one, two = self.context.key, other.context.key
+        return one[:2] + one[3:] == two[:2] + two[3:]
+
+
+def prepare_parse_request(path, sections, plugin_options):
+    """Capture one parser/configuration plan before source work begins."""
+    parser_type = ORCAParser
+    requested = tuple(sections) if sections is not None and not isinstance(sections, str) else sections
+    revision = (get_parser_registry_revision(), get_family_registry_revision())
+    plugins = tuple(iter_active_parser_section_plugins(resolve_requested_parser_sections(requested)))
+    families = get_registered_calculation_family_plugins()
+    if (revision != (get_parser_registry_revision(), get_family_registry_revision()) or ORCAParser is not parser_type):
+        raise RuntimeError("Parser configuration changed while opening this output. Open it again.")
+    context = cache_context(path, parser_type, plugins, plugin_options, families, revision)
+    return PreparedParseRequest(parser_type, requested, plugins, families, revision, context)
+
+
 def parse_orca_file(
     path: str | Path,
     *,
     sections: list[str] | None = None,
     plugin_options: Mapping[str, Any] | None = None,
     export_options: ExportOptions | None = None,
+    progress_callback: Callable[[str, str], None] | None = None,
+    result_cache: ResultCache | None = None,
+    process_runner=None,
+    _expected_plan: PreparedParseRequest | None = None,
 ) -> WorkbenchResult:
     """Parse one ORCA file through :class:`ORCAParser`.
 
     The workbench passes selected sections and plugin options through unchanged,
     then wraps the parsed payload with warnings, exports, a compact summary, and
-    provenance-friendly state for the GUI.
+    provenance-friendly state for the GUI. The optional progress callback
+    receives coarse stage and message pairs. Reading and extraction share one
+    parser call, so this service does not claim separate reading progress.
     """
 
     file_path = Path(path)
+
+    def report_progress(stage: str, message: str) -> None:
+        if progress_callback is not None:
+            try:
+                progress_callback(stage, message)
+            except Exception:  # noqa: BLE001
+                # An optional UI observer must not alter parser results.
+                pass
+
+    if result_cache is not None:
+        try:
+            plan = prepare_parse_request(file_path, sections, plugin_options)
+            parser_type, requested = plan.parser_type, plan.requested
+            plugins, families, registry_revision = plan.plugins, plan.families, plan.registry_revision
+            prepared = plan.context
+            if _expected_plan is not None and not plan.same_configuration(_expected_plan):
+                raise RuntimeError("Parser configuration changed during this batch. Open it again.")
+            if prepared is not None:
+                context, options = prepared, prepared.options
+                report_progress("checking", "Checking output and companion files")
+
+                def build(inputs):
+                    if process_runner is not None and process_runner.supports(parser_type, plugins, families, options):
+                        return process_runner.extract(file_path, inputs, parser_type, plugins, families, options, report_progress)
+                    if _expected_plan is not None:
+                        raise RuntimeError("The frozen process plan is unavailable. Open the batch again.")
+                    return extract_calculation(file_path, inputs, parser_type, plugins, options, report_progress)
+
+                canonical = result_cache.acquire(context, file_path, build, report_progress)
+                if Path.cwd() != context.working_directory:
+                    raise RuntimeError("The working folder changed while opening this output. Open it again.")
+                current = tuple(iter_active_parser_section_plugins(resolve_requested_parser_sections(requested)))
+                current_families = get_registered_calculation_family_plugins()
+                if (len(current) != len(plugins) or any(a is not b for a, b in zip(current, plugins))
+                        or ORCAParser is not parser_type
+                        or registry_revision != (get_parser_registry_revision(), get_family_registry_revision())
+                        or len(current_families) != len(families)
+                        or any(a is not b for a, b in zip(current_families, families))):
+                    raise RuntimeError("Parser plugins changed while opening this output. Open it again.")
+                # Writers need only data. A lightweight facade avoids retaining
+                # another complete raw output or sharing mutable job state.
+                parser = parser_type(file_path, plugin_options=copy.deepcopy(options))
+                parser.data = canonical.data
+                parser.context = dict(canonical.data.get("context") or {})
+                warnings = list(canonical.warnings)
+                output_paths = []
+                if export_options is not None:
+                    if any((export_options.write_json, export_options.write_csv,
+                            export_options.write_markdown, export_options.write_hdf5)):
+                        report_progress("exporting", "Writing selected exports")
+                    output_paths = _write_outputs(parser, file_path, export_options, warnings)
+                summary = replace(canonical.summary, warning_count=len(warnings))
+                return WorkbenchResult(path=file_path, status="parsed", data=canonical.data, parser=parser,
+                    summary=summary, output_paths=output_paths, warnings=warnings,
+                    provenance_text=canonical.provenance_text, canonical_calculation=canonical)
+        except Exception as exc:  # noqa: BLE001
+            return WorkbenchResult(path=file_path, status="failed", error=str(exc))
+
+    report_progress("parsing", "Reading output and extracting calculation data")
     try:
         parser = ORCAParser(file_path, plugin_options=dict(plugin_options or {}))
         data = parser.parse(sections=sections)
@@ -302,11 +417,16 @@ def parse_orca_file(
             error=str(exc),
         )
 
-    warnings = collect_warnings(data)
+    parsed_warnings = collect_warnings(data)
+    warnings = list(parsed_warnings)
     output_paths: list[Path] = []
     if export_options is not None:
+        if any((export_options.write_json, export_options.write_csv,
+                export_options.write_markdown, export_options.write_hdf5)):
+            report_progress("exporting", "Writing selected exports")
         output_paths.extend(_write_outputs(parser, file_path, export_options, warnings))
 
+    report_progress("summarizing", "Preparing calculation details")
     summary = build_workbench_summary(data, file_path, warning_count=len(warnings))
     return WorkbenchResult(
         path=file_path,
@@ -316,7 +436,21 @@ def parse_orca_file(
         data=data,
         output_paths=output_paths,
         warnings=warnings,
+        provenance_text=build_provenance_text(data, warnings=parsed_warnings),
     )
+
+
+def extract_calculation(file_path, inputs, parser_type, plugins, options, report_progress):
+    """One numerical owner for inline and isolated-process extraction."""
+    report_progress("parsing", "Reading output and extracting calculation data")
+    parsed = parser_type(file_path, plugin_options=copy.deepcopy(options))
+    data = parsed.parse(source_inputs=inputs, section_plugins=plugins)
+    parsed_warnings = tuple(collect_warnings(data))
+    report_progress("summarizing", "Preparing calculation details")
+    # Discard the temporary parser; do not clear source lists retained as data.
+    return CanonicalCalculation(data=data, warnings=parsed_warnings,
+        summary=build_workbench_summary(data, file_path, warning_count=len(parsed_warnings)),
+        provenance_text=build_provenance_text(data, warnings=parsed_warnings))
 
 
 def _write_outputs(
@@ -327,9 +461,40 @@ def _write_outputs(
 ) -> list[Path]:
     """Write selected parser outputs, returning the paths that succeeded."""
 
+    if not any((options.write_json, options.write_csv, options.write_markdown, options.write_hdf5)):
+        return []
     outdir = options.output_dir or path.parent
-    outdir.mkdir(parents=True, exist_ok=True)
-    stem = path.stem
+    try:
+        outdir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        warnings.append(f"Output directory preparation failed: {exc}")
+        return []
+    requested_stem = options.output_stem or path.stem
+    suffixes = []
+    if options.write_json:
+        suffixes.append(".json.gz" if options.json_compress else ".json")
+    if options.write_csv:
+        suffixes.append("_csv")
+    if options.write_markdown:
+        suffixes.append(".md")
+    if options.write_hdf5:
+        suffixes.append(".h5")
+    try:
+        with reserve_output_stem(outdir, requested_stem, suffixes) as stem:
+            return _write_outputs_at_stem(parser, outdir, stem, options, warnings)
+    except OSError as exc:
+        warnings.append(f"Output name allocation failed: {exc}")
+        return []
+
+
+def _write_outputs_at_stem(
+    parser: ORCAParser,
+    outdir: Path,
+    stem: str,
+    options: ExportOptions,
+    warnings: list[str],
+) -> list[Path]:
+    """Write a reserved output family using the existing parser writers."""
     written: list[Path] = []
 
     def record_export(label: str, callback) -> None:
@@ -385,6 +550,14 @@ def write_comparison_report(
 ) -> Path | None:
     """Write a comparison report for successfully parsed jobs."""
 
+    from .stored_results import result_scope
+    with result_scope():
+        return _write_comparison_report(results, output_dir, detail_scope=detail_scope,
+            goat_max_relative_energy_kcal_mol=goat_max_relative_energy_kcal_mol)
+
+
+def _write_comparison_report(results, output_dir, *, detail_scope, goat_max_relative_energy_kcal_mol):
+
     parsers = [
         result.parser
         for result in results
@@ -395,7 +568,9 @@ def write_comparison_report(
     kwargs = {"detail_scope": detail_scope}
     if goat_max_relative_energy_kcal_mol is not RENDER_OPTION_UNSET:
         kwargs["goat_max_relative_energy_kcal_mol"] = goat_max_relative_energy_kcal_mol
-    return ORCAParser.compare(parsers, Path(output_dir) / "comparison.md", **kwargs)
+    directory = Path(output_dir)
+    with reserve_output_stem(directory, "comparison", [".md"]) as stem:
+        return ORCAParser.compare(parsers, directory / f"{stem}.md", **kwargs)
 
 
 def build_workbench_summary(
@@ -462,7 +637,7 @@ def build_workbench_summary(
     )
 
 
-def build_provenance_text(data: Mapping[str, Any]) -> str:
+def build_provenance_text(data: Mapping[str, Any], *, warnings: Iterable[str] | None = None) -> str:
     """Return a provenance-focused plain text view for the GUI.
 
     The view highlights source file, job/final snapshot selection,
@@ -524,7 +699,7 @@ def build_provenance_text(data: Mapping[str, Any]) -> str:
             for key, value in summary.items():
                 lines.append(f"  {key}: {value}")
 
-    warnings = collect_warnings(data)
+    warnings = collect_warnings(data) if warnings is None else list(warnings)
     if warnings:
         lines.append("\nWarnings and parser notes")
         for warning in warnings:
@@ -532,9 +707,8 @@ def build_provenance_text(data: Mapping[str, Any]) -> str:
     return "\n".join(lines) if lines else "No provenance data available."
 
 
-def preview_json_views(data: Mapping[str, Any]) -> str:
-    """Return a compact JSON preview of the normalized parser views."""
-
+def snapshot_view_objects(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Project normalized JSON-compatible views without serializing them twice."""
     preview = {
         key: data.get(key)
         for key in ("job_snapshot", "final_snapshot", "job_series")
@@ -542,7 +716,12 @@ def preview_json_views(data: Mapping[str, Any]) -> str:
     }
     if not preview:
         preview = {"available_top_level_keys": sorted(data.keys())}
-    return json.dumps(preview, indent=2, default=str)
+    return preview
+
+
+def preview_json_views(data: Mapping[str, Any]) -> str:
+    """Return the textual preview used by the desktop fallback and external callers."""
+    return json.dumps(snapshot_view_objects(data), indent=2, default=str)
 
 
 def collect_warnings(data: Mapping[str, Any], *, limit: int = 80) -> list[str]:
@@ -583,6 +762,11 @@ def _collect_warning_values(
         for index, child in enumerate(value):
             if len(warnings) >= limit:
                 return
+            # Dense scientific arrays contain builtin numbers and nulls.
+            # Exact types preserve the mapping fallback for plugin objects.
+            child_type = type(child)
+            if child_type is float or child_type is int or child_type is bool or child is None:
+                continue
             if isinstance(child, (Mapping, list, tuple)):
                 _collect_warning_values(child, warnings, path=(*path, str(index)), limit=limit)
 

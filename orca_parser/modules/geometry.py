@@ -1045,9 +1045,9 @@ PLUGIN_BUNDLES = (
             ),
         ),
         parser_sections=(
-            ParserSectionPlugin("metadata", MetadataModule, always_include=True),
-            ParserSectionPlugin("geometry", GeometryModule, always_include=True),
-            ParserSectionPlugin("basis_set", BasisSetModule, always_include=True),
+            ParserSectionPlugin("metadata", MetadataModule, always_include=True, cache_version="1"),
+            ParserSectionPlugin("geometry", GeometryModule, always_include=True, cache_version="1"),
+            ParserSectionPlugin("basis_set", BasisSetModule, always_include=True, cache_version="1"),
         ),
         parser_aliases=(
             ParserSectionAlias(name="geometry", section_keys=("geometry", "basis_set")),
@@ -1078,6 +1078,7 @@ PLUGIN_BUNDLES = (
         ),
         calculation_families=(
             CalculationFamilyPlugin(
+                cache_version="1",
                 family="deltascf",
                 default_calculation_label="DeltaSCF",
                 matcher=_matches_deltascf,

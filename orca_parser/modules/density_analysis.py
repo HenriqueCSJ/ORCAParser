@@ -16,6 +16,8 @@ from ..output.csv_section_registry import CSVSectionPlugin
 from ..output.markdown_section_registry import MarkdownSectionPlugin
 from ..parser_section_plugin import ParserSectionAlias, ParserSectionPlugin
 from ..plugin_bundle import PluginBundle, PluginMetadata
+from ..source_index import SourceIndex, SourceMarker
+from ..source_inputs import SourceInputs
 from .base import BaseModule
 from .dipole import parse_dipole_moment_blocks
 from .nbo import NBOModule
@@ -32,6 +34,9 @@ from .population import (
 _FLOAT_RE = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?"
 _CYCLE_RE = re.compile(r"GEOMETRY OPTIMIZATION CYCLE\s+(\d+)", re.I)
 _FINAL_STATIONARY_RE = re.compile(r"FINAL ENERGY EVALUATION AT THE STATIONARY POINT", re.I)
+_CYCLE_MARKER = SourceMarker("density:geometry_cycle", _CYCLE_RE)
+_FINAL_MARKER = SourceMarker("density:final_stationary", _FINAL_STATIONARY_RE)
+_SOURCE_MARKERS = (_CYCLE_MARKER, _FINAL_MARKER)
 _SCF_START_RE = re.compile(r"^\s*\*\s*MULLIKEN POPULATION ANALYSIS\s*\*\s*$", re.I)
 _UNRELAXED_START_RE = re.compile(r"UNRELAXED MP2 DENSITY POPULATION ANALYSIS", re.I)
 _RELAXED_START_RE = re.compile(r"RELAXED MP2 DENSITY POPULATION ANALYSIS", re.I)
@@ -66,15 +71,16 @@ class DensityAnalysisModule(BaseModule):
     name = "density_analysis"
 
     def parse(self, lines: List[str]) -> Optional[Dict[str, Any]]:
+        source_index = self.source_index_for(lines, _SOURCE_MARKERS)
         starts = _find_density_population_starts(lines)
-        formations = _parse_mp2_density_formations(lines)
-        dipoles = _parse_density_dipoles(lines)
-        sidecars = _detect_density_sidecars(self.context)
+        formations = _parse_mp2_density_formations(lines, source_index)
+        dipoles = _parse_density_dipoles(lines, source_index)
+        sidecars = _detect_density_sidecars(self.context, self.source_inputs)
 
         if not starts and not formations and not dipoles and not sidecars:
             return None
 
-        analyses = _parse_density_population_blocks(lines, starts, formations, self.context)
+        analyses = _parse_density_population_blocks(lines, starts, formations, self.context, source_index)
         by_stage = _group_by_stage(analyses)
 
         data: Dict[str, Any] = {
@@ -148,6 +154,7 @@ def _parse_density_population_blocks(
     starts: Sequence[Dict[str, Any]],
     formations: Sequence[Dict[str, Any]],
     context: Dict[str, Any],
+    source_index: SourceIndex | None = None,
 ) -> List[Dict[str, Any]]:
     analyses: List[Dict[str, Any]] = []
     for pos, start_info in enumerate(starts):
@@ -155,7 +162,7 @@ def _parse_density_population_blocks(
         next_start = int(starts[pos + 1]["line_index"]) if pos + 1 < len(starts) else len(lines)
         end = _density_block_end(lines, start, next_start, str(start_info["density_kind"]))
         block_lines = list(lines[start:end])
-        stage_info = _stage_for_line(lines, start)
+        stage_info = _stage_for_line(lines, start, source_index)
         density_file = _density_file_for_block(lines, block_lines, start, formations, start_info, context)
 
         record: Dict[str, Any] = {
@@ -259,7 +266,7 @@ def _summarize_population_sections(sections: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
-def _parse_mp2_density_formations(lines: Sequence[str]) -> List[Dict[str, Any]]:
+def _parse_mp2_density_formations(lines: Sequence[str], source_index: SourceIndex | None = None) -> List[Dict[str, Any]]:
     starts = [
         idx for idx, line in enumerate(lines)
         if "RI-MP2 ENERGY+GRADIENT" in line.upper()
@@ -268,7 +275,7 @@ def _parse_mp2_density_formations(lines: Sequence[str]) -> List[Dict[str, Any]]:
     for pos, start in enumerate(starts):
         end = starts[pos + 1] if pos + 1 < len(starts) else len(lines)
         block = lines[start:end]
-        stage_info = _stage_for_line(lines, start)
+        stage_info = _stage_for_line(lines, start, source_index)
         formation: Dict[str, Any] = {
             "formation_index": len(formations) + 1,
             "stage": stage_info["stage"],
@@ -366,14 +373,14 @@ def _formation_has_density_signal(formation: Dict[str, Any]) -> bool:
     return any(key in formation for key in signal_keys)
 
 
-def _parse_density_dipoles(lines: Sequence[str]) -> List[Dict[str, Any]]:
+def _parse_density_dipoles(lines: Sequence[str], source_index: SourceIndex | None = None) -> List[Dict[str, Any]]:
     dipoles = []
     for block in parse_dipole_moment_blocks(list(lines)):
         method = str(block.get("method", "")).upper()
         level = str(block.get("level", "")).lower()
         if method not in {"SCF", "MP2"}:
             continue
-        stage_info = _stage_for_line(lines, int(block.get("line", 1)) - 1)
+        stage_info = _stage_for_line(lines, int(block.get("line", 1)) - 1, source_index)
         density_kind = "scf"
         if method == "MP2" and "unrelaxed" in level:
             density_kind = "mp2_unrelaxed"
@@ -389,19 +396,28 @@ def _parse_density_dipoles(lines: Sequence[str]) -> List[Dict[str, Any]]:
     return dipoles
 
 
-def _stage_for_line(lines: Sequence[str], idx: int) -> Dict[str, Any]:
-    final_idx = _find_first(lines, _FINAL_STATIONARY_RE)
-    cycle_markers = _cycle_markers(lines)
-    cycle = None
-    for line_idx, cycle_number in cycle_markers:
-        if line_idx <= idx:
-            cycle = cycle_number
-        else:
-            break
+def _stage_for_line(lines: Sequence[str], idx: int, source_index: SourceIndex | None = None) -> Dict[str, Any]:
+    if source_index is not None and source_index.applies_to(lines) and source_index.supports(_SOURCE_MARKERS):
+        final_event = source_index.first(_FINAL_MARKER.key)
+        final_idx = final_event.line if final_event is not None else -1
+        first_event = source_index.first(_CYCLE_MARKER.key)
+        first_cycle = int(first_event.groups[0]) if first_event is not None else None
+        cycle_event = source_index.at_or_before(_CYCLE_MARKER.key, idx)
+        cycle = int(cycle_event.groups[0]) if cycle_event is not None else None
+    else:
+        final_idx = _find_first(lines, _FINAL_STATIONARY_RE)
+        cycle_markers = _cycle_markers(lines)
+        first_cycle = cycle_markers[0][1] if cycle_markers else None
+        cycle = None
+        for line_idx, cycle_number in cycle_markers:
+            if line_idx <= idx:
+                cycle = cycle_number
+            else:
+                break
 
     if final_idx != -1 and idx > final_idx:
         return {"stage": "final", "geometry_stage": "final", "optimization_cycle": cycle}
-    if cycle_markers and cycle == cycle_markers[0][1]:
+    if first_cycle is not None and cycle == first_cycle:
         return {"stage": "initial", "geometry_stage": "initial", "optimization_cycle": cycle}
     if cycle is not None:
         return {"stage": f"cycle_{cycle}", "geometry_stage": "optimization_cycle", "optimization_cycle": cycle}
@@ -480,22 +496,51 @@ def _coerce_scalar(value: str) -> Any:
     return cleaned
 
 
-def _detect_density_sidecars(context: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _detect_density_sidecars(context: Dict[str, Any], inputs: SourceInputs | None = None) -> List[Dict[str, Any]]:
     source_dir = context.get("source_dir")
     source_stem = context.get("source_stem")
     if not source_dir or not source_stem:
         return []
     directory = Path(str(source_dir))
     sidecars: List[Dict[str, Any]] = []
+    seen: set[str] = set()
     for suffix, role in (
         (".densities", "density_container"),
         (".densitiesinfo", "density_container_index"),
+        (".gbw", "saved_wavefunction"),
         (".mp2nat", "mp2_natural_orbitals"),
     ):
         path = directory / f"{source_stem}{suffix}"
-        if path.exists():
-            sidecars.append({"role": role, "file": path.name, "size_bytes": path.stat().st_size})
+        if (inputs.exists(path) if inputs is not None else path.exists()):
+            size = inputs.info(path).size_bytes if inputs is not None else path.stat().st_size
+            sidecars.append({"role": role, "file": path.name, "size_bytes": size})
+            seen.add(path.name)
+    for pattern in (f"{source_stem}*.cube", f"{source_stem}*.cub", f"{source_stem}*.plt"):
+        for path in sorted(inputs.glob(directory, pattern) if inputs is not None else directory.glob(pattern)):
+            if not (inputs.is_file(path) if inputs is not None else path.is_file()) or path.name in seen:
+                continue
+            sidecars.append({
+                "role": _density_plot_sidecar_role(path),
+                "file": path.name,
+                "size_bytes": inputs.info(path).size_bytes if inputs is not None else path.stat().st_size,
+            })
+            seen.add(path.name)
     return sidecars
+
+
+def _density_plot_sidecar_role(path: Path) -> str:
+    name = path.name.lower()
+    suffix = path.suffix.lower()
+    format_label = "plot" if suffix == ".plt" else "cube"
+    if any(token in name for token in ("esp", "mep", "vpot", "potential")):
+        return f"electrostatic_potential_{format_label}"
+    if any(token in name for token in ("spindens", "spin_density", "spin")):
+        return f"spin_density_{format_label}"
+    if any(token in name for token in ("diffdens", "difference", "density_difference", "ddens")):
+        return f"density_difference_{format_label}"
+    if any(token in name for token in ("eldens", "electron_density", "density")):
+        return f"electron_density_{format_label}"
+    return f"volumetric_density_{format_label}"
 
 
 def _group_by_stage(analyses: Sequence[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -526,18 +571,31 @@ def _build_summary(
         if stage and kind:
             stage_to_kinds.setdefault(str(stage), set()).add(str(kind))
     required_triple = {"scf", "mp2_unrelaxed", "mp2_relaxed"}
-    return {
+    sidecar_roles = sorted({str(item.get("role", "")) for item in sidecars if item.get("role")})
+    volumetric_artifact_count = sum(
+        1
+        for item in sidecars
+        if str(item.get("role", "")).endswith("_cube") or str(item.get("role", "")).endswith("_plot")
+    )
+    summary: Dict[str, Any] = {
         "analysis_count": len(analyses),
         "mp2_density_formation_count": len(formations),
         "density_dipole_count": len(dipoles),
         "stages": stages,
         "density_kinds": density_kinds,
         "sidecar_file_count": len(sidecars),
+        "volumetric_artifact_count": volumetric_artifact_count,
+        "surface_ready": volumetric_artifact_count > 0,
+        "has_density_container": "density_container" in sidecar_roles,
+        "has_density_container_index": "density_container_index" in sidecar_roles,
         "has_initial_and_final_triples": (
             required_triple.issubset(stage_to_kinds.get("initial", set()))
             and required_triple.issubset(stage_to_kinds.get("final", set()))
         ),
     }
+    if sidecar_roles:
+        summary["sidecar_roles"] = sidecar_roles
+    return summary
 
 
 def _format_number(value: Any, spec: str = ".6g") -> str:
@@ -776,7 +834,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("density_analysis", DensityAnalysisModule),
+        ParserSectionPlugin("density_analysis", DensityAnalysisModule, source_markers=_SOURCE_MARKERS, cache_version="2"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="density_analysis", section_keys=("density_analysis",)),

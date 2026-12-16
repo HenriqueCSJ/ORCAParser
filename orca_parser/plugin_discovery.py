@@ -41,7 +41,10 @@ def _iter_plugin_module_names(package_name: str) -> tuple[str, ...]:
 
     module_names: list[str] = []
     for module_info in pkgutil.iter_modules(package_path):
-        if module_info.name.startswith("_"):
+        # Sync/backup copies such as module-NotebookAW.py are not Python
+        # identifiers, but pkgutil still reports them. Importing those copies
+        # executes the same bundle twice and prevents the package starting.
+        if module_info.name.startswith("_") or not module_info.name.isidentifier():
             continue
         module_names.append(f"{package_name}.{module_info.name}")
     return tuple(sorted(module_names))
@@ -173,6 +176,14 @@ def get_registered_plugin_bundles() -> tuple[PluginBundle, ...]:
     """Return plugin bundles that were discovered and registered."""
 
     return tuple(_REGISTERED_PLUGIN_BUNDLES.values())
+
+
+def open_reader(plugin_key: str, **options):
+    """Construct a registered file reader with the caller's resource limits."""
+    bundle = _REGISTERED_PLUGIN_BUNDLES.get(plugin_key)
+    if bundle is None or bundle.reader_factory is None:
+        raise ValueError(f"No reader registered for {plugin_key!r}.")
+    return bundle.reader_factory(**options)
 
 
 def get_registered_plugin_source(plugin_key: str) -> str | None:

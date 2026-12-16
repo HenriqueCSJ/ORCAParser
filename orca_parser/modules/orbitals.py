@@ -341,11 +341,11 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("orbital_energies", OrbitalEnergiesModule),
-        ParserSectionPlugin("qro", QROModule),
+        ParserSectionPlugin("orbital_energies", OrbitalEnergiesModule, cache_version="1"),
+        ParserSectionPlugin("qro", QROModule, cache_version="1"),
     ),
     parser_aliases=(
-        ParserSectionAlias(name="mos", section_keys=("orbital_energies", "qro")),
+        ParserSectionAlias(name="mos", section_keys=("orbital_energies", "qro", "molecular_orbitals", "basis_definitions")),
     ),
     markdown_sections=(
         FRONTIER_ORBITALS_MARKDOWN_SECTION_PLUGIN,

@@ -402,6 +402,25 @@ def test_tddft_threshold_views_report_all_significant_ci_and_nto_contributions(
         ("166a", "173a"),
     ]
 
+    absorption_rows = tddft["spectra"]["absorption_electric_dipole"]["transitions"]
+    first_spectrum_row = absorption_rows[0]
+    assert first_spectrum_row["to_root"] == 2
+    assert first_spectrum_row["assignment_source"] == "matched_excited_state_block"
+    assert first_spectrum_row["assignment_state"] == first_spectrum_row["to_root"]
+    assert first_spectrum_row["assignment_source_context"] == "final_single_point_tddft"
+    assert first_spectrum_row["state_assignment_delta_eV"] <= 0.005
+    assert [
+        (transition["from_orbital"], transition["to_orbital"])
+        for transition in first_spectrum_row["significant_transitions"]
+    ] == [("168a", "170a")]
+    assert first_spectrum_row["nto_assignment_source"] == "matched_nto_state"
+    assert first_spectrum_row["nto_assignment_state"] == first_spectrum_row["to_root"]
+    assert first_spectrum_row["nto_assignment_delta_eV"] <= 0.005
+    assert [
+        (pair["from_orbital"], pair["to_orbital"])
+        for pair in first_spectrum_row["significant_pairs"]
+    ] == [("169a", "170a"), ("168a", "171a")]
+
     assert "excitation(s) >= 10%" in markdown_text
     assert "NTO Pairs (n >= 0.10)" in markdown_text
     assert "169a -> 171a; 169a -> 172a" in markdown_text

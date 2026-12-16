@@ -1,0 +1,105 @@
+// Interaction and download regressions with synthetic coordinates and bond data.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const fs = require("node:fs");
+const { chromium } = require("playwright");
+
+async function download(page, action) {
+  const [item]=await Promise.all([page.waitForEvent("download"),action()]);
+  const chunks=[]; for await(const chunk of await item.createReadStream()) chunks.push(chunk);
+  return {name:item.suggestedFilename(),text:Buffer.concat(chunks).toString("utf8")};
+}
+async function main() {
+  const {createServer}=await import("vite");
+  const server=await createServer({root:path.resolve(__dirname,".."),logLevel:"error",server:{host:"127.0.0.1",port:5191,strictPort:true,open:false}});
+  let browser;
+  try {
+    await server.listen();
+    browser=await chromium.launch({channel:process.env.WORKBENCH_BROWSER_CHANNEL||"msedge",headless:true});
+    const context=await browser.newContext({viewport:{width:1600,height:1050},acceptDownloads:true});
+    const page=await context.newPage(), errors=[];page.on("pageerror",error=>errors.push(String(error)));
+    const atoms=Array.from({length:80},(_,index)=>({element:"C",x:(index%10)*1.4,y:Math.floor(index/10)*1.4,z:(index%3)*0.1}));
+    const bond_orders=[];for(let i=0;i<80;i++)for(let j=i+1;j<80;j++)bond_orders.push({atom_i:i,atom_j:j,symbol_i:"C",symbol_j:"C",bond_order:1/(bond_orders.length+1)});
+    const properties={geometry:{atoms},mayer:{bond_orders,atomic_data:[{atom_index:0,symbol:"C",VA_total_valence:4,FA_free_valence:0.1}]}};
+    const job={id:"bond-fixture",batch_id:"fixture",name:"bond-fixture.out",path:"/fixture/bond-fixture.out",status:"parsed",warnings:[],output_paths:[]};
+    const batch={id:"fixture",status:"finished",jobs:[job]};
+    await page.route("**/api/**",async route=>{
+      const name=new URL(route.request().url()).pathname;let body;
+      if(name==="/api/health")body={ok:true,name:"Synthetic instrument fixture",version:"test"};
+      else if(name==="/api/plugin-options")body={options:[]};
+      else if(name==="/api/sample-files")body={files:[{...job,parent:"/fixture"}]};
+      else if(name==="/api/batches"||name==="/api/batches/fixture")body=batch;
+      else if(name.endsWith("/properties"))body={property_keys:Object.keys(properties),properties};
+      else if(name.endsWith("/provenance"))body={text:"Synthetic fixture",warnings:[]};
+      else if(name.endsWith("/snapshots"))body={snapshots:{}};
+      else throw new Error(`Unexpected fixture request ${name}`);
+      await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(body)});
+    });
+    await page.goto("http://127.0.0.1:5191");
+    await page.getByRole("button",{name:"Load samples",exact:true}).click();
+    await page.getByRole("button",{name:"Bond orders",exact:true}).click();
+    await page.locator("#moleculeStructurePlot").waitFor();
+    assert.equal(await page.locator("#moleculeStructurePlot .molecule-atom-core").count(),80);
+    assert.equal(await page.getByRole("button",{name:"Fit molecule view",exact:true}).isVisible(),true,"Bonding has full shared camera controls");
+    await page.getByRole("button",{name:"Fit molecule view",exact:true}).click();
+    const table=page.locator(".table-preview").filter({has:page.getByRole("heading",{name:"Bond-order pairs",exact:true})});
+    await table.getByRole("button",{name:"Last page",exact:true}).click();
+    assert.ok((await table.innerText()).includes("Page 127 of 127"));
+    await table.getByLabel("Search Bond-order pairs",{exact:true}).fill("row 3160");
+    assert.equal(await table.locator("tbody tr").count(),1,"Last weak pair remains inspectable");
+    await table.getByRole("button",{name:"Inspect pair",exact:true}).click();
+    assert.equal(await page.locator('[data-linked-selection="true"]').count(),2,"Table selection highlights both atoms in shared viewer");
+    const all=await download(page,()=>table.getByRole("button",{name:"Export table",exact:true}).click());
+    assert.equal(all.text.trim().split(/\r?\n/).length,3161,"Full download includes all3160 pairs despite search and paging");
+    assert.ok(all.text.includes("row 3160"));
+    const selected=await download(page,()=>page.getByRole("button",{name:"Export selected pair",exact:true}).click());
+    assert.equal(selected.text.trim().split(/\r?\n/).length,2);
+    await page.getByRole("tab",{name:"Matrix",exact:true}).click();
+    await page.getByLabel("Bond analysis cutoff",{exact:true}).fill("0");
+    await page.getByLabel("Matrix rows window",{exact:true}).selectOption("1");
+    await page.getByLabel("Matrix columns window",{exact:true}).selectOption("1");
+    const lastCell=page.locator('.property-matrix-cell[data-from="79"][data-to="80"]');
+    assert.equal(await lastCell.isEnabled(),true,"Matrix reaches atoms beyond old22-atom limit");
+    await lastCell.click();
+    assert.ok((await page.getByLabel("Matrix pair readout",{exact:true}).innerText()).includes("79-C"));
+    await page.getByRole("tab",{name:"Inspect pairs",exact:true}).click();
+    await page.locator("#moleculeStructurePlot").waitFor();
+    await page.getByText("Measure",{exact:true}).filter({hasNot:page.locator("option")}).first().click();
+    await page.getByLabel("Enable measure",{exact:true}).check();
+    const cores=page.locator("#moleculeStructurePlot .molecule-atom-core");
+    await cores.nth(79).click();await cores.nth(78).click();
+    await cores.nth(77).click();await cores.nth(76).click();
+    assert.equal(await page.locator(".molecule-measurement-distance").count(),2);
+    const measureMenu=page.locator(".molecule-tool-menu").filter({has:page.locator("summary").filter({hasText:/^Measure$/})});
+    if(await measureMenu.getAttribute("open") === null)await measureMenu.locator("summary").click();
+    const measurements=await download(page,()=>page.getByRole("button",{name:"Export measurements JSON",exact:true}).click());
+    const measured=JSON.parse(measurements.text);assert.equal(measured.length,2);assert.equal(measured[0].unit,"angstrom");
+    await measureMenu.locator("summary").click();
+    await page.locator(".molecule-tool-menu-export summary").click();
+    const standalone=await download(page,()=>page.getByRole("button",{name:"Export standalone HTML",exact:true}).click());
+    assert.ok(standalone.text.includes("measurements"));assert.ok(standalone.text.includes("molecule-measurement-2"));
+    await page.locator(".molecule-tool-menu-export summary").click();
+    const out=path.resolve(__dirname,"../../../output/playwright");fs.mkdirSync(out,{recursive:true});
+    await page.screenshot({path:path.join(out,"specialist-bonding-shared-viewer.png"),fullPage:false});
+    await page.getByRole("button",{name:"Tables",exact:true}).click();
+    await page.locator(".dataset-list button").filter({hasText:"mayer.bond_orders"}).click();
+    const completeGrid=page.locator(".table-canvas > .table-preview");
+    await completeGrid.getByRole("button",{name:"Last page",exact:true}).click();
+    assert.ok((await completeGrid.innerText()).includes("Page 64 of 64"),"General table explorer pages beyond its old500-row boundary");
+    assert.equal(await completeGrid.locator("tbody tr").count(),10);
+    await completeGrid.getByRole("button",{name:/^Sort .* by Atom j$/}).click();
+    const fullTable=await download(page,()=>completeGrid.getByRole("button",{name:"Export table",exact:true}).click());
+    assert.equal(fullTable.text.trim().split(/\r?\n/).length,3161);
+    await completeGrid.getByRole("textbox").fill("79");
+    const filteredTable=await download(page,()=>completeGrid.getByRole("button",{name:"Export filtered CSV",exact:true}).click());
+    assert.ok(filteredTable.text.trim().split(/\r?\n/).length<3161);
+    await page.getByText("Table structure and source details",{exact:true}).click();
+    const tableProtocol=await download(page,()=>page.getByRole("button",{name:"Export table protocol",exact:true}).click());
+    assert.equal(JSON.parse(tableProtocol.text).activeTable.rows,3160);
+    assert.equal(JSON.parse(tableProtocol.text).exportContract.filteredExport,false,"Source protocol remains scoped to complete table");
+    assert.deepEqual(errors,[]);
+    await context.close();
+    console.log("PASS: shared bond viewer,3160 complete pairs/search/download, paged matrix, linked selection, measurement exports, standalone state and shared general table explorer.");
+  } finally {if(browser)await browser.close();await server.close();}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

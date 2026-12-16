@@ -1,0 +1,27 @@
+// Vector export must restore the interactive scene, including failed/nested exports.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const ts = require("typescript");
+const vm = require("node:vm");
+const filename = path.resolve(__dirname, "../src/modules/moleculeSceneExport.ts");
+const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
+const loaded = {exports:{}};
+vm.runInThisContext(`(function(exports){${compiled}\n})`, {filename})(loaded.exports);
+const {registerMoleculeSceneExport:register,withMaterializedMoleculeScene:serialize} = loaded.exports;
+const scene = {}, other = {}; let mode = "canvas", materializations = 0, restorations = 0;
+const materialize = () => { mode = "svg"; materializations++; return () => {mode = "canvas"; restorations++;}; };
+const oldCleanup = register(scene, materialize);
+const cleanup = register(scene, materialize);
+oldCleanup();
+assert.equal(serialize(scene, () => serialize(scene, () => mode)), "svg");
+assert.equal(materializations, 1); assert.equal(restorations, 1); assert.equal(mode, "canvas");
+assert.throws(() => serialize(scene, () => { throw new Error("export failed"); }), /export failed/);
+assert.equal(mode, "canvas"); assert.equal(restorations, 2);
+assert.equal(serialize(other, () => mode), "canvas", "Unrelated plots do not materialize a molecule");
+cleanup(); assert.equal(serialize(scene, () => mode), "canvas");
+register(scene, () => {throw new Error("preparation failed");});
+assert.throws(() => serialize(scene, () => "unreachable"), /preparation failed/);
+register(scene, materialize); assert.equal(serialize(scene, () => mode), "svg");
+assert.equal(mode, "canvas", "A failed preparation cannot poison later exports");
+console.log("PASS: complete vector-scene lifecycle, nested exports, replacement-safe cleanup and restoration after failure.");

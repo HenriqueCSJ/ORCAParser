@@ -16,6 +16,8 @@ contract so the parser can discover sections instead of naming them by hand.
 
 from __future__ import annotations
 
+from functools import wraps
+import threading
 from typing import Optional
 
 from .parser_section_plugin import ParserSectionAlias, ParserSectionPlugin
@@ -23,6 +25,24 @@ from .parser_section_plugin import ParserSectionAlias, ParserSectionPlugin
 
 _PARSER_SECTION_PLUGINS: list[ParserSectionPlugin] = []
 _PARSER_SECTION_ALIASES: list[ParserSectionAlias] = []
+_REGISTRY_LOCK = threading.RLock()
+_REGISTRY_REVISION = 0
+
+
+def _registration(function):
+    @wraps(function)
+    def call(*args, **kwargs):
+        global _REGISTRY_REVISION
+        with _REGISTRY_LOCK:
+            result = function(*args, **kwargs)
+            _REGISTRY_REVISION += 1
+            return result
+    return call
+
+
+def get_parser_registry_revision() -> int:
+    with _REGISTRY_LOCK:
+        return _REGISTRY_REVISION
 
 
 def _normalize_section_token(value: object) -> str:
@@ -31,6 +51,7 @@ def _normalize_section_token(value: object) -> str:
     return str(value).strip().lower()
 
 
+@_registration
 def register_parser_section_plugin(
     plugin: ParserSectionPlugin,
     *,
@@ -61,6 +82,7 @@ def register_parser_section_plugin(
     _PARSER_SECTION_PLUGINS.append(plugin)
 
 
+@_registration
 def register_parser_section_alias(
     alias: ParserSectionAlias,
     *,
@@ -89,13 +111,15 @@ def register_parser_section_alias(
 def get_registered_parser_section_plugins() -> tuple[ParserSectionPlugin, ...]:
     """Return parser section plugins in parse order."""
 
-    return tuple(_PARSER_SECTION_PLUGINS)
+    with _REGISTRY_LOCK:
+        return tuple(_PARSER_SECTION_PLUGINS)
 
 
 def get_registered_parser_section_aliases() -> tuple[ParserSectionAlias, ...]:
     """Return registered parser-section aliases."""
 
-    return tuple(_PARSER_SECTION_ALIASES)
+    with _REGISTRY_LOCK:
+        return tuple(_PARSER_SECTION_ALIASES)
 
 
 def get_core_parser_section_keys() -> set[str]:

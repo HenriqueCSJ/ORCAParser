@@ -22,6 +22,7 @@ from ..output.markdown_section_registry import TDDFT_MARKDOWN_SECTION_PLUGIN
 from ..parser_section_plugin import ParserSectionAlias, ParserSectionPlugin
 from ..plugin_bundle import PluginBundle, PluginMetadata
 from ..render_options import RenderOptions
+from ..source_index import SourceMarker
 from .base import BaseModule
 from .spectrum_parser import (
     SPECTRUM_TABLES,
@@ -121,6 +122,8 @@ class TDDFTModule(BaseModule):
         r"(?:GEOMETRY\s+OPTIMIZATION\s+CYCLE|OPTIMIZATION\s+CYCLE)\s+(\d+)",
         re.I,
     )
+    _GEOM_OPT_CYCLE_MARKER = SourceMarker("tddft:geometry_cycle", _GEOM_OPT_CYCLE_RE)
+    _SOURCE_MARKERS = (_GEOM_OPT_CYCLE_MARKER,)
     _FOLLOW_IROOT_RE = re.compile(r"Follow IRoot\s+\.+\s+(\S+)", re.I)
     _ROOT_FOLLOW_OVERLAP_RE = re.compile(
         r"Largest overlap:\s*(?:\.{3}\s*)?([-\d.eE+]+)",
@@ -163,6 +166,7 @@ class TDDFTModule(BaseModule):
     _SPECTRUM_TABLES = SPECTRUM_TABLES
 
     def parse(self, lines):
+        self.source_index_for(lines, self._SOURCE_MARKERS)
         data: Dict[str, Any] = {}
 
         input_blocks = self._parse_input_blocks(lines)
@@ -217,6 +221,12 @@ class TDDFTModule(BaseModule):
         spectra, spectra_history = (
             self._parse_spectra(lines) if has_tddft_context else ({}, [])
         )
+        if spectra_history:
+            self._annotate_spectrum_transition_assignments(
+                spectra_history=spectra_history,
+                excited_state_blocks=excited_state_blocks,
+                nto_states=nto_states,
+            )
         if spectra:
             data["spectra"] = spectra
         if spectra_history:
@@ -663,6 +673,190 @@ class TDDFTModule(BaseModule):
             nto_state["significant_pairs"] = significant
             nto_state["significant_pair_count"] = len(significant)
 
+    def _annotate_spectrum_transition_assignments(
+        self,
+        *,
+        spectra_history: List[Dict[str, Any]],
+        excited_state_blocks: List[Dict[str, Any]],
+        nto_states: List[Dict[str, Any]],
+    ) -> None:
+        """Attach parser-proven state/NTO assignments to spectrum rows.
+
+        Spectrum tables only print root labels and oscillator/CD quantities. The
+        Workbench needs row-local annotations, but the browser must not invent
+        them by nearest-energy matching across unrelated tables. This method
+        annotates a spectrum row only when the parser can link it to the same
+        source context, optimization step, manifold, ORCA root, and excitation
+        energy.
+        """
+
+        nto_by_root: Dict[Any, List[Dict[str, Any]]] = {}
+        for nto_state in nto_states:
+            nto_by_root.setdefault(nto_state.get("state"), []).append(nto_state)
+
+        block_cache: Dict[Tuple[Any, Any, Optional[str]], Optional[Dict[str, Any]]] = {}
+        for table in spectra_history:
+            table_index = table.get("table_index")
+            for transition in table.get("transitions", []):
+                transition["source_context"] = table.get("source_context")
+                transition["step_index"] = table.get("step_index")
+                transition["spectrum_table_index"] = table_index
+
+                block = self._matched_spectrum_state_block(
+                    table=table,
+                    transition=transition,
+                    excited_state_blocks=excited_state_blocks,
+                    block_cache=block_cache,
+                )
+                if block is not None:
+                    state = self._matched_spectrum_state(block, transition)
+                    if state is not None:
+                        self._copy_state_assignment_to_spectrum_transition(
+                            transition,
+                            state,
+                            block,
+                        )
+
+                nto_state = self._matched_spectrum_nto_state(
+                    transition,
+                    nto_by_root.get(transition.get("to_root"), []),
+                )
+                if nto_state is not None:
+                    self._copy_nto_assignment_to_spectrum_transition(
+                        transition,
+                        nto_state,
+                    )
+
+    def _matched_spectrum_state_block(
+        self,
+        *,
+        table: Dict[str, Any],
+        transition: Dict[str, Any],
+        excited_state_blocks: List[Dict[str, Any]],
+        block_cache: Dict[Tuple[Any, Any, Optional[str]], Optional[Dict[str, Any]]],
+    ) -> Optional[Dict[str, Any]]:
+        manifold = self._spectrum_transition_manifold(transition)
+        cache_key = (table.get("source_context"), table.get("step_index"), manifold)
+        if cache_key in block_cache:
+            return block_cache[cache_key]
+
+        candidates = [
+            block
+            for block in excited_state_blocks
+            if block.get("source_context") == table.get("source_context")
+            and block.get("step_index") == table.get("step_index")
+            and self._normalize_manifold(block.get("manifold")) == manifold
+        ]
+        table_start = table.get("line_start")
+        if table_start is not None:
+            before_table = [
+                block
+                for block in candidates
+                if block.get("line_start") is not None
+                and int(block["line_start"]) <= int(table_start)
+            ]
+            if before_table:
+                block_cache[cache_key] = max(
+                    before_table,
+                    key=lambda block: int(block.get("line_start") or 0),
+                )
+                return block_cache[cache_key]
+
+        block_cache[cache_key] = (
+            max(candidates, key=lambda block: int(block.get("line_start") or 0))
+            if candidates
+            else None
+        )
+        return block_cache[cache_key]
+
+    def _matched_spectrum_state(
+        self,
+        block: Dict[str, Any],
+        transition: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        root = transition.get("to_root")
+        if root is None:
+            return None
+
+        for state in block.get("states", []):
+            if state.get("state") != root:
+                continue
+            delta = self._energy_delta_ev(
+                transition.get("energy_eV"),
+                state.get("energy_eV"),
+            )
+            if delta is not None and delta <= _NTO_ENERGY_MATCH_TOLERANCE_EV:
+                transition["state_assignment_delta_eV"] = delta
+                return state
+        return None
+
+    def _copy_state_assignment_to_spectrum_transition(
+        self,
+        transition: Dict[str, Any],
+        state: Dict[str, Any],
+        block: Dict[str, Any],
+    ) -> None:
+        transition["assignment_source"] = "matched_excited_state_block"
+        transition["assignment_source_context"] = block.get("source_context")
+        transition["assignment_step_index"] = block.get("step_index")
+        transition["assignment_block_index"] = block.get("block_index")
+        transition["assignment_state"] = state.get("state")
+        transition["assignment_energy_rank"] = state.get("energy_rank")
+        transition["assignment_manifold"] = block.get("manifold")
+        transition["significant_transition_weight_threshold"] = state.get(
+            "significant_transition_weight_threshold"
+        )
+        transition["significant_transitions"] = [
+            dict(item) for item in state.get("significant_transitions", [])
+        ]
+        transition["significant_transition_count"] = state.get(
+            "significant_transition_count",
+            len(transition["significant_transitions"]),
+        )
+
+    def _matched_spectrum_nto_state(
+        self,
+        transition: Dict[str, Any],
+        candidates: List[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        best_state: Optional[Dict[str, Any]] = None
+        best_delta: Optional[float] = None
+        for nto_state in candidates:
+            if nto_state.get("energy_match_consistent") is False:
+                continue
+            delta = self._energy_delta_ev(
+                transition.get("energy_eV"),
+                nto_state.get("energy_eV"),
+            )
+            if delta is None or delta > _NTO_ENERGY_MATCH_TOLERANCE_EV:
+                continue
+            if best_delta is None or delta < best_delta:
+                best_state = nto_state
+                best_delta = delta
+
+        if best_state is not None and best_delta is not None:
+            transition["nto_assignment_delta_eV"] = best_delta
+        return best_state
+
+    def _copy_nto_assignment_to_spectrum_transition(
+        self,
+        transition: Dict[str, Any],
+        nto_state: Dict[str, Any],
+    ) -> None:
+        transition["nto_assignment_source"] = "matched_nto_state"
+        transition["nto_assignment_state"] = nto_state.get("state")
+        transition["nto_assignment_energy_rank"] = nto_state.get("energy_rank")
+        transition["significant_occupation_threshold"] = nto_state.get(
+            "significant_occupation_threshold"
+        )
+        transition["significant_pairs"] = [
+            dict(item) for item in nto_state.get("significant_pairs", [])
+        ]
+        transition["significant_pair_count"] = nto_state.get(
+            "significant_pair_count",
+            len(transition["significant_pairs"]),
+        )
+
     def _nearest_state_by_energy(
         self,
         energy_eV: Any,
@@ -759,6 +953,13 @@ class TDDFTModule(BaseModule):
                 header_indices[block_index + 1]
                 if block_index + 1 < len(header_indices)
                 else len(lines)
+            )
+            # A new cycle can print its root/density settings before its
+            # total-energy heading. Those settings cannot belong to this block.
+            block_end = next(
+                (index for index in range(idx + 1, block_end)
+                 if self._GEOM_OPT_CYCLE_RE.search(lines[index])),
+                block_end,
             )
             block: Dict[str, Any] = {"block_index": block_index}
 
@@ -2069,6 +2270,11 @@ class TDDFTModule(BaseModule):
     def _nearest_geometry_optimization_cycle(
         self, lines: List[str], index: int
     ) -> Optional[int]:
+        source_index = self.source_index
+        if (source_index is not None and 0 <= index < len(lines)
+                and source_index.applies_to(lines) and source_index.supports(self._SOURCE_MARKERS)):
+            event = source_index.at_or_before(self._GEOM_OPT_CYCLE_MARKER.key, index)
+            return int(event.groups[0]) if event is not None else None
         for j in range(index, -1, -1):
             match = self._GEOM_OPT_CYCLE_RE.search(lines[j])
             if match:
@@ -2467,6 +2673,7 @@ PLUGIN_BUNDLES = (
         ),
         calculation_families=(
             CalculationFamilyPlugin(
+                cache_version="1",
                 family="excited_state_optimization",
                 default_calculation_label="Excited-State Geometry Optimization",
                 matcher=_matches_excited_state_optimization,
@@ -2480,7 +2687,7 @@ PLUGIN_BUNDLES = (
             ),
         ),
         parser_sections=(
-            ParserSectionPlugin("tddft", TDDFTModule),
+            ParserSectionPlugin("tddft", TDDFTModule, source_markers=TDDFTModule._SOURCE_MARKERS, cache_version="1"),
         ),
         parser_aliases=(
             ParserSectionAlias(name="tddft", section_keys=("tddft",)),

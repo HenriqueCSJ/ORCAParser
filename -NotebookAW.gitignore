@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+node_modules/
+.vite/
+*.h5
+*.json.gz
+sample_outs/
+.codex_*
+
+# Local regression artifacts and private reference outputs.
+.pytest_tmp/
+.pytest_cache/
+sample_md/
+codex_eval_tmp_privacy/
+
+# Generated Workbench validation/export artifacts stay local.
+/output/
+/orca_workbench/web/output/
+/orca_workbench/web/test-results/

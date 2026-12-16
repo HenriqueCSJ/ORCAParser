@@ -6,6 +6,9 @@ Each module is responsible for extracting one logical section of the output.
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
 
+from ..source_index import SourceIndex, SourceMarker
+from ..source_inputs import SourceInputs
+
 
 class BaseModule(ABC):
     """
@@ -36,6 +39,24 @@ class BaseModule(ABC):
             'is_uhf', 'has_symmetry', 'scf_type', etc.
         """
         self.context = context
+        self.source_index: SourceIndex | None = None
+        self.source_inputs: SourceInputs | None = None
+
+    def bind_source_inputs(self, inputs: SourceInputs | None) -> None:
+        """Receive the parse's optional immutable external-file reader."""
+        self.source_inputs = inputs
+
+    def bind_source_index(self, source_index: SourceIndex) -> None:
+        """Receive the parser's shared, read-only lexical index."""
+        self.source_index = source_index
+
+    def source_index_for(self, lines, markers: tuple[SourceMarker, ...]) -> SourceIndex:
+        """Direct module callers receive an isolated index with the same semantics."""
+        current = self.source_index
+        if current is None or not current.applies_to(lines) or not current.supports(markers):
+            current = SourceIndex(lines, markers)
+            self.source_index = current
+        return current
 
     @abstractmethod
     def parse(self, lines: list[str]) -> Optional[Dict[str, Any]]:
@@ -46,6 +67,8 @@ class BaseModule(ABC):
         ----------
         lines : list[str]
             All lines of the ORCA output file (already stripped of newlines).
+            This shared buffer is read-only throughout parsing. Keep extracted
+            values in the returned payload; never edit source lines in place.
 
         Returns
         -------

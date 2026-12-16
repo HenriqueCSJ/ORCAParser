@@ -34,6 +34,8 @@ from .parser_section_registry import (
     resolve_requested_parser_sections,
 )
 from .render_options import RENDER_OPTION_UNSET
+from .source_index import SourceIndex
+from .source_inputs import SourceInputs
 
 # Discover explicit plugin bundles before freezing compatibility snapshots so
 # newly dropped-in modules participate in normal parser flows automatically.
@@ -69,11 +71,12 @@ _INPUT_STRUCTURE_RE = re.compile(
 )
 
 
-def _normalize_job_path(path: Path) -> str:
+def _normalize_job_path(path: Path, *, working_directory: Path | None = None) -> str:
     """Return a stable path string suitable for per-job IDs."""
     resolved = path.resolve()
     try:
-        return resolved.relative_to(Path.cwd().resolve()).as_posix()
+        base = Path.cwd() if working_directory is None else working_directory
+        return resolved.relative_to(base.resolve()).as_posix()
     except ValueError:
         return resolved.as_posix()
 
@@ -259,7 +262,7 @@ class ORCAParser:
     # Public API                                                        #
     # ---------------------------------------------------------------- #
 
-    def parse(self, sections=None) -> Dict[str, Any]:
+    def parse(self, sections=None, *, source_inputs: SourceInputs | None = None, section_plugins=None) -> Dict[str, Any]:
         """Read the file and run selected modules. Returns the data dict.
 
         Parameters
@@ -271,7 +274,7 @@ class ORCAParser:
             * ``"all"``        — everything (default)
             * ``"charges"``    — mulliken, loewdin, hirshfeld, mbis, chelpg
             * ``"population"`` — mulliken, loewdin, mayer
-            * ``"mos"``        — orbital_energies, qro
+            * ``"mos"``        — orbital_energies, qro, molecular_orbitals, basis_definitions
             * ``"bonds"``      — mayer, loewdin
             * ``"nbo"``        — nbo
             * ``"dipole"``     — dipole
@@ -282,8 +285,11 @@ class ORCAParser:
             Core sections (metadata, geometry, basis_set, scf) are always
             included. Combine freely: ``["charges", "mos", "dipole"]``.
         """
-        with open(self.filepath, "r", encoding="utf-8", errors="replace") as fh:
-            self._lines = [ln.rstrip("\n") for ln in fh.readlines()]
+        if source_inputs is not None:
+            self._lines = source_inputs.read_lines(self.filepath)
+        else:
+            with open(self.filepath, "r", encoding="utf-8", errors="replace") as fh:
+                self._lines = [ln.rstrip("\n") for ln in fh.readlines()]
 
         if is_auxiliary_orca_file(self.filepath):
             raise ValueError(
@@ -296,9 +302,16 @@ class ORCAParser:
                 f"Not a valid ORCA output file: {self.filepath.name}"
             )
 
-        self._build_context()
+        if source_inputs is not None:
+            self._build_context(source_inputs=source_inputs)
+        else:
+            self._build_context()
 
-        active = _resolve_sections(sections)  # None → run all
+        active = _resolve_sections(sections) if section_plugins is None else None
+        plugins = tuple(iter_active_parser_section_plugins(active) if section_plugins is None else section_plugins)
+        source_index = SourceIndex(self._lines, (
+            marker for plugin in plugins for marker in getattr(plugin, "source_markers", ())
+        ))
 
         results: Dict[str, Any] = {
             "source_file": str(self.filepath),
@@ -307,14 +320,24 @@ class ORCAParser:
             results["plugin_options"] = dict(self.plugin_options)
         results["context"] = dict(self.context)
 
-        for plugin in iter_active_parser_section_plugins(active):
+        for plugin in plugins:
             try:
                 mod = plugin.module_class(self.context)
+                bind_inputs = getattr(mod, "bind_source_inputs", None)
+                if callable(bind_inputs):
+                    bind_inputs(source_inputs)
+                bind_index = getattr(mod, "bind_source_index", None)
+                if callable(bind_index):
+                    bind_index(source_index)
                 result = mod.parse(self._lines)
                 if result is not None:
                     results[plugin.key] = result
             except Exception as exc:  # noqa: BLE001
                 results[f"{plugin.key}_parse_error"] = str(exc)
+                if source_inputs is not None:
+                    # Preserve partial-result reporting, but allow a later
+                    # opening to retry transient module/resource failures.
+                    source_inputs.cacheable = False
 
         self._postprocess_results(results)
         results["context"] = dict(self.context)
@@ -400,6 +423,16 @@ class ORCAParser:
             detail_scope=detail_scope,
         )
 
+    def release_source_lines(self) -> None:
+        """Release the in-memory raw output after parsing/exporting.
+
+        Parsed results in :attr:`data` remain available.  This is primarily
+        useful for recursive CLI batches, where retaining hundreds of
+        megabytes of raw lines per completed job can otherwise trigger the
+        operating system's out-of-memory killer.
+        """
+        self._lines.clear()
+
     # ---------------------------------------------------------------- #
     # Class-level utilities                                             #
     # ---------------------------------------------------------------- #
@@ -455,11 +488,13 @@ class ORCAParser:
         )
         return has_banner and has_termination
 
-    def _build_context(self) -> None:
+    def _build_context(self, *, source_inputs: SourceInputs | None = None) -> None:
         """
         First-pass scan to populate context flags that modules depend on.
         This runs *before* the module loop so every module gets accurate flags.
         """
+        source_id = (_normalize_job_path(Path(source_inputs.primary.resolved_path), working_directory=source_inputs.working_directory)
+                     if source_inputs is not None else _normalize_job_path(self.filepath))
         ctx: Dict[str, Any] = {
             "is_uhf": False,
             "is_unrestricted": False,
@@ -474,8 +509,8 @@ class ORCAParser:
             "source_path": str(self.filepath),
             "source_dir": str(self.filepath.parent),
             "source_stem": self.filepath.stem,
-            "source_relpath": _normalize_job_path(self.filepath),
-            "job_id": _normalize_job_path(self.filepath),
+            "source_relpath": source_id,
+            "job_id": source_id,
             "plugin_options": dict(self.plugin_options),
         }
 
@@ -555,6 +590,9 @@ class ORCAParser:
 
     def _postprocess_results(self, results: Dict[str, Any]) -> None:
         """Promote cross-module derived metadata after all modules finish."""
+        if results.get("molecular_orbitals"):
+            from .wavefunction_sources import build_wavefunction_sources
+            results["wavefunction_sources"] = build_wavefunction_sources(results, self._lines)
         meta = results.get("metadata")
         if not isinstance(meta, dict):
             return

@@ -9,6 +9,11 @@ and/or Markdown.
 Notes
 -----
   * Directories are searched recursively for ``*.out`` and ``*.log`` files.
+  * Recursive batches release completed raw-output buffers before parsing the
+    next file. Comparison mode retains compact summary snapshots and
+    pre-rendered individual reports instead of every full parsed payload.
+  * Repeated basenames in a flat ``--outdir`` receive the shortest unique
+    parent-folder prefix, preventing silent JSON/CSV/Markdown overwrites.
   * Auxiliary ORCA helper/ECP files such as ``*_atom83.out`` are skipped
     during recursive discovery and rejected if passed directly.
   * Geometry-dependent final-state exports prefer the final converged block,
@@ -54,7 +59,7 @@ Section aliases
   all        Everything (default)
   charges    mulliken, loewdin, hirshfeld, mbis, chelpg
   population mulliken, loewdin, mayer
-  mos        orbital_energies, qro
+  mos        orbital_energies, qro, molecular_orbitals, basis_definitions
   bonds      mayer, loewdin
   nbo        nbo (NAO/NPA/NBO with repeated-block provenance)
   dipole     dipole
@@ -177,6 +182,7 @@ Examples
 import argparse
 import sys
 from pathlib import Path
+from .output_paths import build_output_stems, reserve_output_stem
 from typing import Any, List
 
 from orca_parser.final_snapshot import (
@@ -384,7 +390,16 @@ def _resolve_files(paths: List[str]) -> List[Path]:
                     resolved.append(candidate)
         else:
             resolved.append(fp)
-    return resolved
+    unique: dict[str, Path] = {}
+    for path in resolved:
+        identity = str(path.resolve()).casefold()
+        unique.setdefault(identity, path)
+    return sorted(unique.values(), key=lambda path: str(path).casefold())
+
+
+def _build_output_stems(files: List[Path], *, flat_outdir: bool) -> List[str]:
+    """Compatibility wrapper for the shared batch output naming policy."""
+    return build_output_stems(files, flat_outdir=flat_outdir)
 
 
 def _print_summary(data: dict, path: Path) -> None:
@@ -588,12 +603,42 @@ def _write_requested_outputs(
     fp: Path,
     args: argparse.Namespace,
     *,
+    output_stem: str,
     goat_cutoff,
     h5_compression: str | None,
 ) -> None:
     """Write all requested per-file outputs for one parsed job."""
+    suffixes = []
+    if args.write_json:
+        suffixes.append(".json.gz" if args.compress else ".json")
+    if args.write_csv:
+        suffixes.append("_csv")
+    if args.write_markdown:
+        suffixes.append(".md")
+    if args.write_hdf5:
+        suffixes.append(".h5")
+    kwargs = {"goat_cutoff": goat_cutoff, "h5_compression": h5_compression}
+    if not suffixes:
+        _write_requested_outputs_at_stem(parser, data, fp, args, output_stem=output_stem, **kwargs)
+        return
     outdir = Path(args.outdir) if args.outdir else fp.parent
-    stem = fp.stem
+    with reserve_output_stem(outdir, output_stem, suffixes) as stem:
+        _write_requested_outputs_at_stem(parser, data, fp, args, output_stem=stem, **kwargs)
+
+
+def _write_requested_outputs_at_stem(
+    parser,
+    data: dict[str, Any],
+    fp: Path,
+    args: argparse.Namespace,
+    *,
+    output_stem: str,
+    goat_cutoff,
+    h5_compression: str | None,
+) -> None:
+    """Delegate a reserved output family to the existing writers."""
+    outdir = Path(args.outdir) if args.outdir else fp.parent
+    stem = output_stem
 
     if args.write_json:
         written = parser.to_json(
@@ -637,27 +682,24 @@ def _write_requested_outputs(
 
 
 def _write_comparison_output(
-    parsers: list[Any],
+    datasets: list[dict[str, Any]],
     resolved_files: list[Path],
     args: argparse.Namespace,
     *,
     goat_cutoff,
 ) -> None:
     """Write the multi-job comparison document when requested."""
-    if not args.write_compare or len(parsers) <= 1:
+    if not args.write_compare or len(datasets) <= 1:
         return
 
-    from orca_parser import ORCAParser
+    from orca_parser.output.markdown_writer import write_comparison
 
     comp_outdir = Path(args.outdir) if args.outdir else resolved_files[0].parent
     compare_kwargs = {"detail_scope": args.detail_scope}
     if goat_cutoff is not _GOAT_CUTOFF_UNSET:
         compare_kwargs["goat_max_relative_energy_kcal_mol"] = goat_cutoff
-    written = ORCAParser.compare(
-        parsers,
-        comp_outdir / "comparison.md",
-        **compare_kwargs,
-    )
+    with reserve_output_stem(comp_outdir, "comparison", [".md"]) as stem:
+        written = write_comparison(datasets, comp_outdir / f"{stem}.md", **compare_kwargs)
     _emit_write_status(written, args.quiet, label=f"comparison: {written.name}", end="\n")
 
 
@@ -671,7 +713,8 @@ def main() -> None:
     if args.write_compare:
         args.write_markdown = True
 
-    all_parsers = []
+    comparison_datasets: list[dict[str, Any]] = []
+    successful_files: list[Path] = []
     failed_files = 0
     resolved_files = _resolve_files(args.files)
 
@@ -679,7 +722,12 @@ def main() -> None:
         print("[ERROR] No ORCA output files found.", file=sys.stderr)
         sys.exit(1)
 
-    for fp in resolved_files:
+    output_stems = _build_output_stems(
+        resolved_files,
+        flat_outdir=bool(args.outdir),
+    )
+
+    for fp, output_stem in zip(resolved_files, output_stems):
         if not fp.exists():
             print(f"[ERROR] File not found: {fp}", file=sys.stderr)
             failed_files += 1
@@ -700,24 +748,41 @@ def main() -> None:
             failed_files += 1
             continue
 
-        all_parsers.append(parser)
-        _write_requested_outputs(
-            parser,
-            data,
-            fp,
-            args,
-            goat_cutoff=goat_cutoff,
-            h5_compression=h5_compression,
-        )
+        try:
+            _write_requested_outputs(
+                parser,
+                data,
+                fp,
+                args,
+                output_stem=output_stem,
+                goat_cutoff=goat_cutoff,
+                h5_compression=h5_compression,
+            )
+        finally:
+            # Exporters consume parsed data, not the raw line buffer. Release
+            # it before the next large file so batch memory stays bounded.
+            parser.release_source_lines()
+
+        if args.write_compare:
+            from orca_parser.output.markdown_writer import prepare_comparison_dataset
+
+            comparison_kwargs = {"detail_scope": args.detail_scope}
+            if goat_cutoff is not _GOAT_CUTOFF_UNSET:
+                comparison_kwargs["goat_max_relative_energy_kcal_mol"] = goat_cutoff
+            comparison_datasets.append(
+                prepare_comparison_dataset(data, **comparison_kwargs)
+            )
+        successful_files.append(fp)
+        del parser, data
 
     _write_comparison_output(
-        all_parsers,
-        resolved_files,
+        comparison_datasets,
+        successful_files,
         args,
         goat_cutoff=goat_cutoff,
     )
 
-    if failed_files or not all_parsers:
+    if failed_files or not successful_files:
         sys.exit(1)
 
 

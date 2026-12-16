@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
 from orca_parser import ORCAParser
+from orca_parser.modules.coupled_cluster import (
+    EOMSTEOMModule,
+    _EOM_STEOM_CALCULATION_RE,
+    _is_eom_steom_calculation_header,
+)
 from orca_parser.modules.transition_orbitals import parse_natural_transition_orbitals
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+EOM_SAMPLE = REPO_ROOT / "sample_outs" / "EOM" / "F3CNO.out"
 STEOM_SAMPLE = REPO_ROOT / "sample_outs" / "STEOM2" / "F3CNO.out"
 CCSDT_SAMPLE = REPO_ROOT / "sample_outs" / "CCSDT" / "F3CNO.out"
 
@@ -17,6 +25,43 @@ def _require_sample(path: Path) -> Path:
     if not path.exists():
         pytest.skip(f"local private sample is not present: {path.name}")
     return path
+
+
+@pytest.mark.parametrize("line", [
+    "     21    0.33460    -0.00126",
+    "UHF EOM-DLPNO-CCSD CALCULATION",
+    "RHFSTEOM-CCSD CALCULATION",
+    "*** rohf\teom-ccsd\tcalculation ***",
+    "note: EOM-CCSD CALCULATION",
+    "RHF EOM-CCSD CALCULATION_STARTED",
+    "RHF EOM-CCSD RESULTS",
+    "EOM-DLPNO-CCſD CALCULATİON",
+    "αEOM-CCSD CALCULATION",
+    "α EOM-CCSD\u00a0CALCULATION",
+    " " * 2000,
+])
+def test_eom_header_prefilter_preserves_original_pattern(line: str) -> None:
+    assert _is_eom_steom_calculation_header(line) == bool(_EOM_STEOM_CALCULATION_RE.search(line))
+
+
+def test_eom_header_detection_is_isolated_without_input_echo() -> None:
+    headers = ["   UHF EOM-DLPNO-CCSD CALCULATION", "   RHF STEOM-CCSD CALCULATION"]
+    numeric_lines = ["   21     0.33460    -0.00126"] * 128
+    sources = [numeric_lines + [header] for header in headers] + [numeric_lines]
+    barrier = Barrier(len(sources), timeout=10)
+
+    def parse(lines: list[str]):
+        barrier.wait()
+        return EOMSTEOMModule({}).parse(lines)
+
+    with ThreadPoolExecutor(max_workers=len(sources)) as executor:
+        eom, steom, absent = executor.map(parse, sources)
+
+    assert eom is not None and steom is not None
+    assert absent is None
+    for parsed, header, kind in zip((eom, steom), headers, ("eom_ccsd", "steom_ccsd")):
+        blocks = parsed["calculation_blocks"]
+        assert [(block["title"], block["calculation_kind"]) for block in blocks] == [(header.strip(), kind)]
 
 
 def test_ccsdt_sample_parses_f12_triples_convergence_and_shared_sections() -> None:
@@ -47,6 +92,21 @@ def test_ccsdt_sample_parses_f12_triples_convergence_and_shared_sections() -> No
     assert data.get("nbo")
     assert data.get("dipole")
     assert "raw_report_sections" not in cc
+
+
+def test_plain_eom_sample_parses_root_blocks_and_spectra() -> None:
+    data = ORCAParser(_require_sample(EOM_SAMPLE)).parse(sections=["eom"])
+    eom = data["eom_steom"]
+
+    assert data["job_snapshot"]["calculation_family"] == "eom_steom"
+    assert len(eom["eom_blocks"]) == 2
+    assert eom["summary"]["eom_block_count"] == 2
+    assert eom["summary"]["eom_root_count"] == 20
+    assert eom["summary"]["lowest_eom_root_eV"] == pytest.approx(2.006)
+    assert eom["eom_blocks"][0]["eom_type"] == "EE-EOM"
+    assert eom["eom_blocks"][0]["roots"][0]["dominant_amplitude"]["excitation"] == "23 -> 24"
+    assert eom["eom_blocks"][1]["settings"]["eigenvectors"] == "LHS"
+    assert eom["spectra"]["table_count"] == 3
 
 
 def test_steom_sample_parses_eom_steom_spectra_ntos_and_avoids_tddft_duplication() -> None:

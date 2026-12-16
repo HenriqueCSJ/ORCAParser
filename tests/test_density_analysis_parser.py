@@ -296,3 +296,32 @@ def test_opt_alias_includes_density_analysis_for_double_hybrid_outputs(tmp_path:
     assert "geom_opt" in data
     assert "density_analysis" in data
     assert data["density_analysis"]["summary"]["analysis_count"] == 6
+
+
+def test_density_analysis_detects_volumetric_sidecars(tmp_path: Path) -> None:
+    output = tmp_path / "calc.out"
+    output.write_text(
+        "O   R   C   A\nProgram Version 6.0.0\nORCA TERMINATED NORMALLY\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "calc.densities").write_bytes(b"density-container")
+    (tmp_path / "calc.densitiesinfo").write_text("density index", encoding="utf-8")
+    (tmp_path / "calc.eldens.cube").write_text("cube", encoding="utf-8")
+    (tmp_path / "calc.spindens.plt").write_text("plot", encoding="utf-8")
+    (tmp_path / "calc.esp.cube").write_text("esp", encoding="utf-8")
+
+    data = ORCAParser(output).parse(sections=["density_analysis"])
+    density = data["density_analysis"]
+    roles = {item["role"] for item in density["sidecar_files"]}
+
+    assert roles >= {
+        "density_container",
+        "density_container_index",
+        "electron_density_cube",
+        "spin_density_plot",
+        "electrostatic_potential_cube",
+    }
+    assert density["summary"]["has_density_container"] is True
+    assert density["summary"]["has_density_container_index"] is True
+    assert density["summary"]["surface_ready"] is True
+    assert density["summary"]["volumetric_artifact_count"] == 3
