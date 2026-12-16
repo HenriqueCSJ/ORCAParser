@@ -1,6 +1,6 @@
-# CLAUDE_WORKLOG
+# Project worklog
 
-Concise checkpoints for Codex/Claude handoff. Newest first.
+Development checkpoints appear in reverse chronological order.
 
 ## 2026-09-20 - One molecular viewer engine
 
@@ -128,7 +128,7 @@ entry below is preserved and does not claim current validation or identity.
 
 ## 2026-06-25 21:24 — UV-Vis (Spectra) flagship: tool-first redesign, prose removed
 
-Branch: `orca-workbench`. Agent: Claude (Opus 4.8).
+This change was made on the `orca-workbench` branch.
 
 Scope decided with user: make Spectra the flagship tool-first module; **remove** (not collapse) the gate/ledger/protocol/audit/claim-language prose panels.
 
@@ -147,7 +147,7 @@ What changed (Spectra):
 
 Verification (all PASS): `tsc --noEmit`, `vite build` (pre-existing chunk-size warning only), `node --check`, and the **Playwright UI smoke (exit 0, no console/page errors)** against a local server on :8765 with the default Diox TDDFT sample. New green checks: align button present, diagnostics below plot, evidence chips >= 4, exports intact.
 
-Heads-up for Codex:
+Implementation notes
 - The smoke test's Setup + **SCF** interaction blocks were accidentally clobbered by a mis-anchored patch during this session and **reconstructed** from the current (unchanged) Setup/SCF DOM so their assertions (`exit 43`/`exit 44`) pass again. If you had unrelated uncommitted tweaks in those exact smoke sections, double-check them.
 - The 4 changed files were re-normalized to CRLF to match the repo convention.
 

@@ -187,7 +187,7 @@ Continue development on `orca-workbench`. Preserve the recovery hold, use
 scoped commits after relevant checks, and retain provenance when changing
 scientific extraction. A future release pass should explicitly cover the broad
 UI/export flows and optional renderer. The historical June worklog is preserved
-in the repository file `CLAUDE_WORKLOG.md`. Its older validation claims describe
+in the repository file `WORKLOG.md`. Its older validation claims describe
 that earlier iteration only. Full local project memory and dated task records
 are maintained in Obsidian outside the repository.
 
