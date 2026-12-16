@@ -507,6 +507,7 @@ def _detect_density_sidecars(context: Dict[str, Any], inputs: SourceInputs | Non
     for suffix, role in (
         (".densities", "density_container"),
         (".densitiesinfo", "density_container_index"),
+        (".gbw", "saved_wavefunction"),
         (".mp2nat", "mp2_natural_orbitals"),
     ):
         path = directory / f"{source_stem}{suffix}"
@@ -833,7 +834,7 @@ PLUGIN_BUNDLE = PluginBundle(
         ),
     ),
     parser_sections=(
-        ParserSectionPlugin("density_analysis", DensityAnalysisModule, source_markers=_SOURCE_MARKERS, cache_version="1"),
+        ParserSectionPlugin("density_analysis", DensityAnalysisModule, source_markers=_SOURCE_MARKERS, cache_version="2"),
     ),
     parser_aliases=(
         ParserSectionAlias(name="density_analysis", section_keys=("density_analysis",)),

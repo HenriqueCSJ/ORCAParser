@@ -1,4 +1,4 @@
-"""Read official ORCA ``orca_2json`` exports and ``orca_plot`` density lists.
+"""Read binary wavefunctions, official ORCA ``orca_2json`` exports and ``orca_plot`` density lists.
 
 Parsing and source identity live here; AO normalization, matrix physics and
 field evaluation remain engine responsibilities. Saved orbitals are not
@@ -189,6 +189,10 @@ def _natural_source(source_name: str) -> dict | None:
             "spin_density_from_occupations": False}
 
 
+def _components(angular):
+    return [""] if angular == 0 else ["z", "x", "y"] if angular == 1 else ["z2", "xz", "yz", "x2y2", "xy"] if angular == 2 else ["0"] + [f"{sign}{m}" for m in range(1, angular + 1) for sign in ("+", "-")]
+
+
 def parse_native_wavefunction(payload: Any, *, source_name: str, density_names: Sequence[str] | None = None) -> dict:
     """Convert an official native export to Parser-owned field source records.
 
@@ -252,7 +256,7 @@ individual densities remain explicit diagnostics and are never fabricated.
                            "primitive_count_expected": len(primitives), "primitive_count_parsed": len(primitives),
                            "primitives": primitives, "coefficient_columns": 1, "status": "complete", "diagnostics": []})
             counts[angular] = counts.get(angular, 0) + 1
-            components = [""] if angular == 0 else ["z", "x", "y"] if angular == 1 else ["z2", "xz", "yz", "x2y2", "xy"] if angular == 2 else ["0"] + [f"{sign}{m}" for m in range(1, angular + 1) for sign in ("+", "-")]
+            components = _components(angular)
             expected_rows.extend((atom_index, element, f"{counts[angular]}{letter}{component}") for component in components)
         definitions.append({"definition_index": atom_index, "selector": {"kind": "atom", "atom_index": atom_index, "element": element},
                             "shells": shells, "coefficient_convention": "unmodified official ORCA native export coefficients",
@@ -323,6 +327,22 @@ individual densities remain explicit diagnostics and are never fabricated.
                                    for name in sorted(selected_names - native_densities.keys()))
     origin = ([_real(value, "Native origin") for value in _list(molecule["Origin"], "Native origin", 3)]
               if "Origin" in molecule else None)
+    return _saved_records(source_name=source_name, molecule=molecule, document=document, atoms=atoms,
+                          units=units, origin=origin, definitions=definitions, assignments=assignments,
+                          n_ao=n_ao, channels=channels, occupation_range_diagnostics=occupation_range_diagnostics,
+                          molecular_charge=molecular_charge, multiplicity=multiplicity, native_hf_type=native_hf_type,
+                          label_count=len(labels), densities=densities, density_diagnostics=density_diagnostics)
+
+
+def _saved_records(*, source_name, molecule, document, atoms, units, origin, definitions,
+                   assignments, n_ao, channels, occupation_range_diagnostics, molecular_charge,
+                   multiplicity, native_hf_type, label_count, densities, density_diagnostics,
+                   binary_profile=None):
+    """Assemble one field-engine contract for typed binary and official export sources."""
+    n_channels = len(channels)
+    block_id = "native-mo-block-1"
+    binary = binary_profile is not None
+    precision = {"representation": "float64", "source": "orca_binary", "printed_rounding": False} if binary else _NATIVE_PRECISION
     geometry = {"status": "available", "units": "bohr", "atoms": atoms, "source_start_line": None,
                 "association": "coordinates exported with this saved orbital basis", "native_coordinate_units": units}
     basis = {"block_index": 0, "definitions": definitions, "atom_definitions": assignments, "geometry": geometry,
@@ -333,7 +353,7 @@ individual densities remain explicit diagnostics and are never fabricated.
     # even when its coefficient matrix remains usable for orbital amplitudes.
     occupation_sum = math.fsum(value for channel in channels for value in channel["occupations"])
     nuclear_charge_sum = math.fsum(atom["nuclear_charge"] for atom in atoms)
-    nuclear_electron_candidate = nuclear_charge_sum - molecular_charge
+    nuclear_electron_candidate = nuclear_charge_sum - molecular_charge if molecular_charge is not None else None
     count_evidence = {"status": "unavailable", "expected_electrons": None, "source": None,
                       "nuclear_charge_sum": nuclear_charge_sum, "molecular_charge": molecular_charge,
                       "nuclear_charge_minus_molecular_charge": nuclear_electron_candidate,
@@ -343,7 +363,7 @@ individual densities remain explicit diagnostics and are never fabricated.
         "status": "invalid_occupations" if occupation_range_diagnostics else "independent_electron_count_required",
         "occupation_sum": occupation_sum, "physical_range_valid": not occupation_range_diagnostics,
         "range_diagnostics": occupation_range_diagnostics, "expected_electrons": None, "electron_count_matches": None,
-        "difference_from_unverified_nuclear_charge_count": occupation_sum - nuclear_electron_candidate,
+        "difference_from_unverified_nuclear_charge_count": occupation_sum - nuclear_electron_candidate if nuclear_electron_candidate is not None else None,
         "orbital_amplitudes_available": True,
         "reason": ("Saved occupations exceed the native operator's physical range; orbital coefficients are retained."
                    if occupation_range_diagnostics else
@@ -356,16 +376,18 @@ individual densities remain explicit diagnostics and are never fabricated.
               "native_hf_type": native_hf_type, "coordinate_units": units, "origin": origin,
               "origin_explicit": "Origin" in molecule, "selected_density_name": None,
               "native_orbital_metadata": {"energy_units": "Eh", "operator_count": n_channels, "orbitals_per_operator": n_ao,
-                                          "label_count": len(labels), "charge": molecular_charge,
+                                          "label_count": label_count, "charge": molecular_charge,
                                           "multiplicity": multiplicity, "point_group": molecule.get("PointGroup")},
               "densities": densities, "density_diagnostics": density_diagnostics,
-              "natural_orbital_source": natural, "native_precision": dict(_NATIVE_PRECISION),
+              "natural_orbital_source": natural, "native_precision": dict(precision),
               "electron_count_evidence": count_evidence, "occupation_density_validation": occupation_validation}
-    source_identity = {"format": "official_orca_2json", "source_name": source_name, "line_start": None, "line_end": None}
+    if binary:
+        native["binary_profile"] = binary_profile
+    source_identity = {"format": "orca_binary" if binary else "official_orca_2json", "source_name": source_name, "line_start": None, "line_end": None}
     block = {"id": block_id, "header": "Saved ORCA orbitals", "reference_type": "SAVED", "resolved_reference_type": "SAVED",
              "reported_reference_type": "SAVED", "native_reference_type": native_hf_type, "spin_layout": "saved_orbitals",
              "source": source_identity, "channels": channels, "status": "complete", "diagnostics": [],
-             "spin_assignment": "native HFTyp and matching operator/basis dimensions", "native_precision": dict(_NATIVE_PRECISION)}
+             "spin_assignment": "GBW channel order" if binary else "native HFTyp and matching operator/basis dimensions", "native_precision": dict(precision)}
     source = {"mo_block_id": block_id, "mo_source": source_identity, "basis_block_index": 0,
               "basis_source_start_line": None, "geometry": geometry, "expected_ao_count": n_ao,
               "reported_reference_type": "SAVED", "resolved_reference_type": "SAVED", "spin_layout": "saved_orbitals",
@@ -379,6 +401,8 @@ individual densities remain explicit diagnostics and are never fabricated.
               "native_wavefunction": native, "status": "native_data_consistent", "diagnostics": [],
               "association": "basis, coordinates and saved orbitals from one official native export; selected AO density keeps its own identity",
               "numerical_field_validation": "not_performed"}
+    if binary:
+        source["association"] = "GBW basis, coordinates and orbitals with exact companion identity"
     return {"molecular_orbitals": {"schema_version": 1, "index_base": 0, "coefficient_layout": "ao_rows_by_mo_columns",
                                    "energy_units": "Eh", "occupation_units": "electrons", "blocks": [block]},
             "basis_definitions": {"schema_version": 1, "blocks": [basis]},
@@ -388,10 +412,14 @@ individual densities remain explicit diagnostics and are never fabricated.
 
 def read_native_wavefunction(path: str | Path, *, source_name: str | None = None,
                              density_names: Sequence[str] | None = None) -> dict:
-    """Read JSON or MessagePack only; never execute binaries or unpickle data."""
+    """Read a saved binary source directly, or an explicit official export."""
     path = Path(path)
+    if path.suffix.lower() in {".gbw", ".natorbs", ".qro", ".uno", ".loc", ".densities", ".densitiesinfo"}:
+        from . import open_reader
+        with open_reader("binary") as reader:
+            return reader.wavefunction(path, density_names=density_names, source_name=source_name)
     if path.suffix.lower() not in {".json", ".msgpack", ".msgpck"}:
-        raise NativeWavefunctionError("Native wavefunction reader accepts official JSON or MessagePack exports only.")
+        raise NativeWavefunctionError("Expected a supported orbital file, density, JSON or MessagePack export.")
     return parse_native_wavefunction(path.read_bytes(), source_name=source_name or str(path), density_names=density_names)
 
 

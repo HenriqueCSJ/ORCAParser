@@ -92,3 +92,6 @@ class PluginBundle:
     markdown_sections: Sequence[MarkdownSectionPlugin] = field(default_factory=tuple)
     csv_sections: Sequence[CSVSectionPlugin] = field(default_factory=tuple)
     options: Sequence[PluginOption] = field(default_factory=tuple)
+    # A reader may be invoked independently of parsing a text output. Discovery
+    # must not open sidecars or require the optional numerical dependencies.
+    reader_factory: Optional[Callable[..., Any]] = None

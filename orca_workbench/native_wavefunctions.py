@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+from glob import escape
 import re
 import shutil
 import signal
@@ -19,19 +20,21 @@ import threading
 import time
 from uuid import uuid4
 
+from orca_parser import open_reader
+from orca_parser.binary import __version__ as reader_version, ChangedInput
 from orca_parser.native_wavefunction import parse_density_list, read_native_wavefunction
 from orca_parser.modules.geometry import MetadataModule
 
 
 def _signature(path):
     stat = path.stat()
-    return (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    return (str(path.resolve()), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
 def _inventory(path):
     """Source membership matters too: added/removed sidecars invalidate a stage."""
     paths = [path, path.with_suffix(".gbw"), path.with_suffix(".densities"), path.with_suffix(".densitiesinfo"),
-             *sorted(path.parent.glob(path.stem + "*.natorbs"))]
+             *sorted(path.parent.glob(escape(path.stem) + "*.natorbs"))]
     return tuple(_signature(item) for item in paths if item.is_file())
 
 
@@ -72,6 +75,9 @@ class NativeTool:
     distro: str | None = None
 
     def public(self):
+        if self.id == "binary":
+            return {"id": self.id, "label": "ORCA Parser binary reader", "version": reader_version,
+                    "transport": "internal"}
         hint = re.search(r"orca[_-]?(\d)[._]?(\d)[._]?(\d)(?:$|[_-])", self.directory, re.I)
         return {"id": self.id, "label": self.directory + (f" · {self.distro}" if self.distro else ""),
                 "transport": "wsl" if self.distro else "local", "version": ".".join(hint.groups()) if hint else None,
@@ -98,10 +104,19 @@ class NativeStage:
     choices: dict = field(default_factory=dict)
     inventory: tuple = ()
     generation: str = field(default_factory=lambda: uuid4().hex)
+    diagnostics: list = field(default_factory=list)
+
+
+_BINARY = NativeTool("binary", "")
 
 
 class NativeWavefunctions:
-    def __init__(self):
+    def __init__(self, *, index_path=None):
+        if index_path is None:
+            cache = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+            index_path = cache / "ORCAWorkbench" / "binary.sqlite"
+        self.reader = open_reader("binary", index_path=index_path)
+        self._binary_stages = OrderedDict()
         self.tools = OrderedDict()
         self.stages = OrderedDict()
         self._lock = threading.RLock()
@@ -173,8 +188,7 @@ class NativeWavefunctions:
             return self.public_tools()
 
     def public_tools(self):
-        return {"tools": [tool.public() for tool in self.tools.values()], "diagnostics": [] if self.tools else [
-            "Select an ORCA installation to extract saved wavefunctions. Printed-output generation remains available."]}
+        return {"tools": [_BINARY.public(), *(tool.public() for tool in self.tools.values())], "diagnostics": []}
 
     def _utility(self, stage, name, args, *, input_text=None, cancel=None, progress=None):
         token = ".workbench-pid-" + uuid4().hex
@@ -270,11 +284,60 @@ class NativeWavefunctions:
             stage_path = tempfile.mkdtemp(prefix="source-", dir=self._temporary.name)
         return NativeStage(tool, stage_path, path)
 
+    @staticmethod
+    def _density_choices(stage, gbw, density_records):
+        for record in density_records:
+            if record.get("kind") not in {"electron-density", "spin-density"} or record.get("basis") == "mo" or record.get("status") == "unsupported":
+                continue
+            source_id = uuid4().hex
+            stage.choices[source_id] = {"mo_block_id": source_id, "native_source_id": source_id, "source_route": "saved",
+                "orbital_file": gbw.name, "density_name": record["name"], "source_line": None,
+                "reference_type": record.get("method_token") or "SAVED", "spin_layout": "saved_density", "channels": [],
+                "status": "ready_for_validation", "available_kinds": [record["kind"]], "diagnostics": [],
+                "density_context": {**{k:v for k,v in record.items() if k not in {"matrix"}}, "label": record.get("label", record["name"]), "states": []}}
+
+    def _binary_sources(self, job):
+        path = Path(job.path).resolve()
+        inventory = self.reader.wavefunction_inventory(path)
+        previous = self._binary_stages.get(job.id)
+        if previous and previous.inventory == inventory:
+            self._binary_stages.move_to_end(job.id)
+            return previous
+        listing = self.reader.wavefunction_sources(path)
+        if self.reader.wavefunction_inventory(path) != inventory:
+            raise ChangedInput("The saved sources changed during discovery. Refresh the source list.")
+        stage = NativeStage(_BINARY, "", path, inventory=inventory)
+        stage.diagnostics = listing["diagnostics"]
+        for orbital in listing["orbitals"]:
+            self._orbital_choice(stage, orbital["source"], (orbital["nAO"], orbital["channels"]), natural=False)
+        self._density_choices(stage, path.with_suffix(".gbw"), listing["densities"])
+        self._binary_stages[job.id] = stage
+        self._binary_stages.move_to_end(job.id)
+        if len(self._binary_stages) > 4:
+            self._binary_stages.popitem(last=False)
+        return stage
+
     def list_sources(self, job, toolchain_id=None):
         with self._lock:
+            diagnostic = None
+            binary = None
+            if not toolchain_id or toolchain_id == "binary":
+                try:
+                    binary = self._binary_sources(job)
+                except (ValueError, FileNotFoundError) as exc:
+                    if toolchain_id:
+                        raise
+                    diagnostic = str(exc)
+                if binary is not None:
+                    has_density = any(c["density_name"] for c in binary.choices.values())
+                    if toolchain_id or has_density or not binary.diagnostics:
+                        return self._binary_listing(job, binary)
+                    diagnostic = binary.diagnostics[0]
             self.discover()
             if not self.tools:
-                return {"job_id": job.id, "sources": [], **self.public_tools()}
+                if binary is not None:
+                    return self._binary_listing(job, binary)
+                return {"job_id": job.id, "sources": [], "diagnostics": [diagnostic or "Choose a saved source."]}
             version = _job_version(job)
             if toolchain_id:
                 tool = self.tools.get(toolchain_id)
@@ -290,7 +353,8 @@ class NativeWavefunctions:
             stage = self.stages.get(key)
             current_inventory = _inventory(path)
             if stage and stage.inventory == current_inventory:
-                return {"job_id": job.id, "toolchain_id": tool.id, "sources": list(stage.choices.values()), "diagnostics": []}
+                return {"job_id": job.id, "toolchain_id": tool.id, "sources": list(stage.choices.values()),
+                    "diagnostics": [f"Binary reader: {diagnostic}"] if diagnostic else []}
             if stage:
                 self._discard_stage(key)
             gbw = path.with_suffix(".gbw")
@@ -307,16 +371,8 @@ class NativeWavefunctions:
                 counts = self._orbital_counts(transcript)
                 density_records = parse_density_list(transcript)
                 self._orbital_choice(stage, gbw.name, counts, natural=False)
-                for record in density_records:
-                    if record.get("kind") not in {"electron-density", "spin-density"} or record.get("basis") == "mo" or record.get("status") == "unsupported":
-                        continue
-                    source_id = uuid4().hex
-                    stage.choices[source_id] = {"mo_block_id": source_id, "native_source_id": source_id, "source_route": "saved",
-                        "orbital_file": gbw.name, "density_name": record["name"], "source_line": None,
-                        "reference_type": record.get("method_token") or "SAVED", "spin_layout": "saved_density", "channels": [],
-                        "status": "ready_for_validation", "available_kinds": [record["kind"]], "diagnostics": [],
-                        "density_context": {**{k:v for k,v in record.items() if k not in {"matrix"}}, "label": record.get("label", record["name"]), "states": []}}
-                natural_sources = sorted(path.parent.glob(path.stem + "*.natorbs"))
+                self._density_choices(stage, gbw, density_records)
+                natural_sources = sorted(path.parent.glob(escape(path.stem) + "*.natorbs"))
                 if len(natural_sources) > 32:
                     raise ValueError("More than 32 natural-orbital files accompany this output; select a bounded source set before native discovery.")
                 for source in natural_sources:
@@ -329,7 +385,13 @@ class NativeWavefunctions:
             except Exception:
                 self._remove_stage(stage)
                 raise
-            return {"job_id": job.id, "toolchain_id": tool.id, "sources": list(stage.choices.values()), "diagnostics": []}
+            return {"job_id": job.id, "toolchain_id": tool.id, "sources": list(stage.choices.values()),
+                    "diagnostics": [f"Binary reader: {diagnostic}"] if diagnostic else []}
+
+    @staticmethod
+    def _binary_listing(job, stage):
+        return {"job_id": job.id, "toolchain_id": "binary", "sources": list(stage.choices.values()),
+                "diagnostics": stage.diagnostics}
 
     @staticmethod
     def _orbital_counts(transcript):
@@ -351,22 +413,23 @@ class NativeWavefunctions:
                            "mo_indices": list(range(n)), "occupations": [None]*n, "status": "complete"} for i in range(operators)]}
 
     def source(self, job_id, source_id, toolchain_id):
-        stage = self.stages.get((job_id, toolchain_id))
+        with self._lock:
+            return self._source(job_id, source_id, toolchain_id)
+
+    def _source(self, job_id, source_id, toolchain_id):
+        stage = self._binary_stages.get(job_id) if toolchain_id == "binary" else self.stages.get((job_id, toolchain_id))
         if not stage or source_id not in stage.choices:
             raise ValueError("Refresh saved wavefunction sources and select an exact available source.")
-        if _inventory(stage.source) != stage.inventory:
+        current = self.reader.wavefunction_inventory(stage.source) if toolchain_id == "binary" else _inventory(stage.source)
+        if current != stage.inventory:
             raise ValueError("The saved source changed after discovery; refresh its source list before reusing prepared fields.")
         return stage, stage.choices[source_id]
 
     def load_data(self, job_id, source_id, toolchain_id, *, progress=None, cancel=None):
         with self._lock:
             stage, choice = self.source(job_id, source_id, toolchain_id)
-            if _inventory(stage.source) != stage.inventory:
-                raise ValueError("The saved source changed after discovery; refresh its source list.")
             if cancel and cancel():
                 raise ValueError("Native extraction cancelled.")
-            if progress:
-                progress(.05, "Extracting the selected saved orbitals and density parameters with ORCA.")
             filename = choice["orbital_file"]
             selected = choice["density_name"]
             names = [selected] if selected else []
@@ -374,6 +437,16 @@ class NativeWavefunctions:
             available = {item["density_name"] for item in stage.choices.values()}
             if companion is not None and companion in available:
                 names.append(companion)
+            if toolchain_id == "binary":
+                if progress:
+                    progress(.05, "Reading saved orbitals and density matrices directly from binary files.")
+                data = self.reader.wavefunction(stage.source.parent / filename, density_names=names)
+                self.source(job_id, source_id, toolchain_id)
+                if cancel and cancel():
+                    raise ValueError("Binary read cancelled.")
+                return data
+            if progress:
+                progress(.05, "Extracting the selected saved orbitals and density parameters with ORCA.")
             cache_key = (stage.generation, filename, tuple(names))
             exported = self._exports.get(cache_key)
             if not exported or not exported.is_file():
@@ -472,6 +545,8 @@ class NativeWavefunctions:
                     self._discard_stage(key)
                 except Exception as exc:
                     failures.append(str(exc))
+            self._binary_stages.clear()
+            self.reader.close()
             self._exports.clear()
             self._temporary.cleanup()
             if failures:

@@ -59,10 +59,12 @@ setup(
     # Build the frontend before building a distributable wheel. Keep source
     # files and local/private outputs out of the installed web application.
     package_data={
+        "orca_parser.binary": ["orca_native.c"],
         "orca_workbench": ["web/dist/index.html", "web/dist/*.svg", "web/dist/assets/*"],
     },
     python_requires=">=3.10",
     extras_require={
+        "binary": ["numpy>=1.23"],
         "hdf5": HDF5_DEPS,
         "fields": FIELD_DEPS,
         "workbench": WORKBENCH_DEPS,

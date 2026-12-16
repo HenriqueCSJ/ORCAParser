@@ -592,6 +592,9 @@ def generate_field(prepared: PreparedWavefunction, *, kind: str,
     if saved:
         warnings[:2] = ["Generated from native ORCA-exported basis, coordinates and the explicitly selected saved orbital/density record."]
         source["source_fidelity"] = "native ORCA binary export; selected saved source"
+        if prepared.source.get("native_export", {}).get("utility") == "orca_parser.binary":
+            warnings[0] = "Read directly from the saved GBW and selected binary record."
+            source["source_fidelity"] = "orca_parser.binary; direct float64 source"
         if kind != "orbital" and source["field_validation"]["expected_integral"] is None:
             warnings.append("The expected electron/spin count could not be independently associated with this saved source. The analytical trace is reported without claiming particle or spin conservation.")
     if relativistic:

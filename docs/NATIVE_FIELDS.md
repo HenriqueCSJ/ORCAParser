@@ -5,6 +5,12 @@
 
 ## Use
 
+Workbench tries the [Parser binary reader](BINARY_READER.md) first for saved
+orbitals and density records. It can load these sources directly without
+an ORCA installation. Use **Source options** to select the reader or an
+external installation explicitly. The utility instructions below apply when
+you select that route or automatic discovery needs a fallback.
+
 Open a parsed calculation, then **Densities → Generate from output → Saved
 wavefunction**. Keep its `.gbw`, `.densities` and `.densitiesinfo` files beside
 the output. Matching root-specific `.natorbs` files are additional orbital
@@ -18,7 +24,7 @@ Use the same ORCA version that wrote the binary files. Directory version labels
 are hints; the utility must accept the file and the export retains its actual
 ORCA header. A version mismatch is an error, never a reason to reinterpret data.
 
-Only `orca_plot` and `orca_2json` are launched, on isolated copies. This extracts
+The external route launches `orca_plot` and `orca_2json` on isolated copies. This extracts
 existing parameters; it does not restart an SCF, CASSCF or NEVPT2 calculation.
 WSL extraction uses its native temporary filesystem to avoid repeated binary
 I/O across the Windows mount. Original calculation files are never modified.

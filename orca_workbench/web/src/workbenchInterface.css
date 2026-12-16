@@ -80,6 +80,14 @@
 .wb-module .wb-notice.error { border-color: #ddb3b3; background: #fff2f2; color: #8b3030; }
 .wb-module .wb-notice.success { border-color: #a8cab9; background: #eff8f2; color: #285940; }
 
+.binary-inspector .wb-toolbar { align-items: end; }
+.binary-inspector .wb-field:first-child { flex: 1 1 220px; max-width: 460px; }
+.binary-inspector select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.binary-inspector input { width: 100%; min-width: 0; max-width: 130px; }
+.binary-inspector button { padding: 5px 10px; background: var(--wb-accent); color: white; }
+.binary-inspector .text-panel { max-height: 24rem; min-width: 0; overflow: auto; }
+.binary-inspector :is(.wb-notice, strong) { overflow-wrap: anywhere; }
+
 /* The same instrument furniture as SCF/CASSCF, with family-specific fields. */
 .wb-module .spectra-instrument-shell {
   gap: var(--wb-space-sm); padding: var(--wb-space-sm); background: var(--wb-surface-soft);

@@ -178,6 +178,14 @@ def get_registered_plugin_bundles() -> tuple[PluginBundle, ...]:
     return tuple(_REGISTERED_PLUGIN_BUNDLES.values())
 
 
+def open_reader(plugin_key: str, **options):
+    """Construct a registered file reader with the caller's resource limits."""
+    bundle = _REGISTERED_PLUGIN_BUNDLES.get(plugin_key)
+    if bundle is None or bundle.reader_factory is None:
+        raise ValueError(f"No reader registered for {plugin_key!r}.")
+    return bundle.reader_factory(**options)
+
+
 def get_registered_plugin_source(plugin_key: str) -> str | None:
     """Return the module path that registered a discovered plugin bundle."""
 

@@ -24,6 +24,9 @@ def native_components(record, channels, overlap, reported_electrons):
         # density; they never supply a general correlated spin decomposition.
         can_use_occupations = (record.get("natural_orbital_source") is not None or
                               record.get("native_hf_type") in {"RHF", "RKS", "UHF", "UKS", "ROHF", "ROKS"})
+        if record.get("binary_profile"):
+            # A raw derivative vector does not establish natural occupations.
+            can_use_occupations = False
         occupancy_sum = math.fsum(float(n) for channel in channels for n in channel["occupations"])
         valid_ranges = all((channel["occupations"] >= 0).all() and
                            (channel["occupations"] <= (1 if channel["spin"] in {"alpha", "beta"} else 2)).all()

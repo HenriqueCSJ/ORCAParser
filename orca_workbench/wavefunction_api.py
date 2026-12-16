@@ -16,6 +16,7 @@ import importlib
 import math
 from pathlib import Path
 import subprocess
+import sqlite3
 import threading
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -23,6 +24,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, StrictInt, model_validator
 
+from orca_parser.binary import ChangedInput
 from .volumes import VolumeStore
 
 
@@ -50,7 +52,7 @@ class GenerateFieldRequest(BaseModel):
     def validate_grid(self):
         if self.source_route == "saved":
             if not self.toolchain_id or self.native_source_id != self.mo_block_id:
-                raise ValueError("Saved generation requires the exact discovered source and ORCA installation.")
+                raise ValueError("Saved generation requires the exact discovered source and reader.")
         elif self.native_source_id or self.toolchain_id:
             raise ValueError("Native source options require the saved wavefunction route.")
         if math.prod(self.shape) > MAX_GENERATION_POINTS:
@@ -65,6 +67,18 @@ class GenerateFieldRequest(BaseModel):
 class NativeToolRequest(BaseModel):
     directory: str = Field(min_length=1, max_length=2000)
     distro: str | None = Field(default=None, max_length=200)
+
+
+class BinaryInspection(BaseModel):
+    action: Literal["list", "summary", "state", "matrix"]
+    result_revision: Annotated[StrictInt, Field(ge=0)] | None = None
+    file: str | None = None
+    source_version: str | None = None
+    mult: StrictInt | None = None
+    root: StrictInt | None = None
+    name: str | None = None
+    first: StrictInt | None = None
+    last: StrictInt | None = None
 
 
 class NativeSourcesRequest(BaseModel):
@@ -384,6 +398,9 @@ class GenerationQueue:
             volume = engine.generate_field(prepared, kind=task.request["kind"], **options,
                 progress=lambda fraction, message: self._progress(task, fraction, message, start=0.2, span=0.79),
                 cancel=task.cancellation.is_set)
+            if task.request["source_route"] == "saved" and task.request["toolchain_id"] == "binary":
+                self.native.source(task.request["job_id"], task.request["native_source_id"], "binary")
+                self._result(task.request["job_id"], task.request["result_revision"])
             with self._lock:
                 if task.cancellation.is_set():
                     self._finish(task, "cancelled", "Generation cancelled; no field was added to the viewer.")
@@ -431,9 +448,22 @@ def install_wavefunction_routes(app: FastAPI, jobs: Any = None, volumes: VolumeS
     def list_wavefunctions(job_id: str, revision: int | None = None):
         return queue.choices(job_id, revision)
 
+    @app.post("/api/jobs/{job_id}/binary")
+    def inspect_binary(job_id: str, request: BinaryInspection):
+        job, result = queue._result(job_id, request.result_revision)
+        try:
+            response = queue.native.reader.inspect(job.path, **request.model_dump(exclude={"result_revision"}))
+        except ChangedInput as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if queue._result(job_id, request.result_revision)[1] is not result:
+            raise HTTPException(409, "The calculation changed. Reload the source list.")
+        return response
+
     @app.get("/api/native-tools")
-    def list_native_tools():
-        return queue.native.discover()
+    def list_native_tools(discover: bool = True):
+        return queue.native.discover() if discover else queue.native.public_tools()
 
     @app.post("/api/native-tools")
     def register_native_tool(request: NativeToolRequest):
@@ -450,7 +480,9 @@ def install_wavefunction_routes(app: FastAPI, jobs: Any = None, volumes: VolumeS
             if request.result_revision is not None:
                 queue._result(job_id, request.result_revision)
             return sources
-        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        except ChangedInput as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
             raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/volumes/generate", status_code=202)

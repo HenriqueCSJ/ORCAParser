@@ -462,7 +462,10 @@ def create_app(*, process_limits=None, minimum_source_bytes=3 * 1024**2, tempora
         try:
             yield
         finally:
-            app.state.workbench_store.close()
+            try:
+                app.state.wavefunction_generations.close()
+            finally:
+                app.state.workbench_store.close()
 
     app = FastAPI(title="ORCA Workbench", version=__version__, lifespan=lifespan)
     app.state.workbench_store = WorkbenchStore(process_limits=process_limits,

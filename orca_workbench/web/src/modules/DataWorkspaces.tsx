@@ -1,4 +1,5 @@
 import { DomainEmpty } from "./ModulePanels";
+import { BinaryInspector } from "./BinaryInspector";
 import type { PropertyCatalog } from "../api";
 import type { TablePageSource } from "../workbenchModules/tableQuerySource";
 import { tableBlockTitle } from "../workbenchModules/tableBlocks";
@@ -1303,6 +1304,11 @@ export function RawWorkspace({
           </article>
         </div>
       </section>
+
+      {job?.status === "parsed" && (
+        <BinaryInspector key={`${job.id}:${job.result_revision ?? properties?.catalog?.revision ?? "legacy"}`}
+          jobId={job.id} revision={job.result_revision ?? properties?.catalog?.revision} />
+      )}
 
       <section className="raw-readiness-panel">
         <div className="canvas-toolbar">

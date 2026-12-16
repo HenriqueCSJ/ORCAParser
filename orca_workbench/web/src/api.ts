@@ -359,6 +359,18 @@ export function getSnapshots(jobId: string, signal?: AbortSignal, revision?: num
   return request<SnapshotResponse>(`/api/jobs/${jobId}/snapshots${revision === undefined ? "" : `?revision=${revision}`}`, { signal });
 }
 
+export type BinaryInspection =
+  | { action: "list" }
+  | { action: "summary"; file: string }
+  | { action: "state"; file: string; source_version: string; mult: number; root: number; first?: number; last?: number }
+  | { action: "matrix"; file: string; source_version: string; name: string };
+
+export function inspectBinary(jobId: string, query: BinaryInspection, signal: AbortSignal, revision?: number) {
+  return request<unknown>(`/api/jobs/${encodeURIComponent(jobId)}/binary`, {
+    method: "POST", signal, body: JSON.stringify({ ...query, result_revision: revision })
+  });
+}
+
 export function getProperties(jobId: string, signal?: AbortSignal) {
   return request<PropertiesResponse>(`/api/jobs/${jobId}/properties`, { signal });
 }

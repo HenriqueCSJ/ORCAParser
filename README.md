@@ -802,6 +802,15 @@ guess it from raw payloads:
 - GOAT jobs are exported as GOAT calculations, not ordinary single points or optimizations
 - Relaxed surface scans are treated as scan jobs, not ordinary geometry optimizations
 
+## Direct binary and companion files
+
+The [binary reader plugin](docs/BINARY_READER.md) is available through
+`from orca_parser import open_reader` and `open_reader("binary")`.
+Install with `pip install -e ".[binary]"` or the Workbench extra. Use
+`python -m orca_parser.binary files run.gbw run.cis` for JSONL summaries.
+Workbench tries this reader first for saved orbitals and densities. Use
+**Raw → Binary companion files** for on-demand inspection and JSON export.
+
 ## Printed wavefunctions for internal visualization
 
 `orca_parser calculation.out --sections mos` retains full printed MO coefficients and orbital-basis definitions when `PrintMOs` and `PrintBasis` are present. The parser preserves RHF/RKS, UHF/UKS and ROHF/ROKS layouts and reports incomplete or ambiguous data.

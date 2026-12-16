@@ -77,7 +77,8 @@ export function DensityWorkspace({
   return (
     <div className="domain-visual-workspace density-workspace">
       <VolumeWorkspace jobId={jobId} resultRevision={resultRevision ?? properties?.catalog?.revision} linkedPaths={linkedPaths}
-        hasSavedDensity={densityHasSidecarRole(sidecars, "density_container")} />
+        hasSavedDensity={densityHasSidecarRole(sidecars, "density_container") || getRecord(density?.summary).has_density_container === true
+          || sidecars.some(item => /\.(gbw|densities)$/i.test(String(item.file ?? "")))} />
       {density && <DensityEvidence density={density} sidecars={sidecars} properties={properties} tables={tables} buildMoleculeBonds={buildMoleculeBonds} />}
     </div>
   );
